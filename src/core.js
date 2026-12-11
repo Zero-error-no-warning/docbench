@@ -2,7 +2,15 @@
 (function (root) {
 'use strict';
 const types = ['String','Text','RichText','Integer','Float','Boolean','Date','DateTime','Enum','MultiEnum','TreeEnum','File','Image','Object','Array','Table','Union'];
-const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+function clone(value) {
+ if(value===undefined)return undefined;
+ // Copy large workspaces through their compact representation so identical file bytes stay shared.
+ if(value?.kind==='Workspace' && Array.isArray(value.history)) {
+  const stored=packWorkspace(value);
+  if(stored!==value)return unpackWorkspace(JSON.parse(JSON.stringify(stored)),true);
+ }
+ return JSON.parse(JSON.stringify(value));
+}
 const equal = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const uid = () => 'id_'+(globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+'_'+Math.random().toString(36).slice(2));
 const now = () => new Date().toISOString();
@@ -455,8 +463,93 @@ function validateData(def,values){const errors=[],globalIds=new Set(),input=inpu
  for(const k of Object.keys(obj))if(!k.startsWith('_')&&!(fs||[]).some(f=>f.key===k))err(path?path+'.'+k:k,'未定義の入力項目');
  }check(def.fields,values,'');return errors;
 }
-function envelope(ws,kind){if(kind==='TypeLibrary')return root.DocBench.exportTypeLibrary(ws.definition);if(kind==='Workspace')return clone(ws);const key=kind==='Definition'?'definition':kind==='RenderDefinition'?'render':'data';return {...clone(ws[key]),history:{currentBranch:ws.currentBranch,branches:clone(ws.branches),nodes:ws.history.map(n=>({...clone(n),state:clone(n.state[key])}))}};}
-function assertImport(v){if(!v||typeof v!=='object'||v.formatVersion!==1||!['Workspace','Definition','RenderDefinition','DocumentData','TypeLibrary'].includes(v.kind))throw Error('DocBench形式v1のJSONを選んでください');const check=JSON.stringify(v);if(/"(?:__proto__|constructor|prototype)"\s*:/.test(check))throw Error('予約プロパティを含むJSONは読み込めません');if(check.length>80*1024*1024)throw Error('読み込み上限は80MBです');if(v.kind==='Workspace'){if(!v.definition||!v.render||!v.data||!Array.isArray(v.history)||!v.branches||!Object.hasOwn(v.branches,v.currentBranch))throw Error('Workspaceの必須構造がありません');const ids=new Set(v.history.map(n=>n.id));if(ids.size!==v.history.length||v.history.some(n=>!n.state||!Array.isArray(n.parents)||n.parents.some(p=>!ids.has(p)))||Object.values(v.branches).some(id=>!ids.has(id)))throw Error('履歴IDまたは親状態の参照が不正です');const active=new Set(),done=new Set(),map=new Map(v.history.map(n=>[n.id,n]));function walk(id){if(active.has(id))throw Error('履歴の循環参照を検出');if(done.has(id))return;active.add(id);for(const p of map.get(id).parents)walk(p);active.delete(id);done.add(id);}ids.forEach(walk);}normalizeOutputModels(v);return root.DocBench.normalizeTypeModels?root.DocBench.normalizeTypeModels(v):v;}
-root.DocBench={arrayItemField,arrayVariant,collectionVariantField,rowFields,collectionFields,editorChildren,fixedIntegerDigits,inputLabel,parseNumberInput,numberInputError,yearInputExample,types,clone,equal,uid,now,esc,safeKey,field,defaultValue,newRow,renderDocument,outputDocuments,outputDesigns,createOutputDocument,duplicateOutputDocument,normalizeRender,normalizeOutputModels,createWorkspace,sample,state,snapshot,checkout,ancestor,merge,diff,get,fieldAt,allFields,conditionTypes,schemaPath,conditionFields,conditionDependencyErrors,inputState,validateDefinition,validateData,envelope,assertImport};
+// Only the input values of the current document and its snapshots contain attachments.
+// The wrapper keeps the ordinary Workspace model (and its history IDs) unchanged in memory.
+function mapAttachmentStrings(workspace, transform) {
+ function visit(value, state) {
+  if (Array.isArray(value)) return value.map(child => visit(child, state));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+   key, key === 'content' && typeof child === 'string' ? transform(child, state) : visit(child, state)
+  ]));
+ }
+ function data(document) {
+  return document?.values ? {...document, values: visit(document.values, {attachmentBytes:0})} : document;
+ }
+ return {...workspace, data: data(workspace.data), history: workspace.history.map(node => ({
+  ...node, state: {...node.state, data: data(node.state.data)}
+ }))};
+}
+const jsonLimit = 80 * 1024 * 1024;
+function packWorkspace(workspace, forFile = false) {
+ const contents = [], indices = new Map();
+ let repeatedBytes = 0, largestState = 0;
+ const packed = mapAttachmentStrings(workspace, (content, state) => {
+  if (!content.startsWith('data:') || !/^data:[^,]*;base64,/.test(content)) {
+   return content.startsWith('~') ? '~' + content : content;
+  }
+  state.attachmentBytes += content.length;
+  largestState = Math.max(largestState, state.attachmentBytes);
+  if (!indices.has(content)) {
+   indices.set(content, contents.length);
+   contents.push(content);
+  } else {
+   repeatedBytes += content.length;
+  }
+  return '~' + indices.get(content);
+ });
+ if (!repeatedBytes) return workspace;
+ const archive = {kind:'WorkspaceArchive', formatVersion:1, contents, workspace:packed};
+ // Keep ordinary full-file exports compatible with older DocBench versions when possible.
+ if (forFile) {
+  if (largestState > jsonLimit) throw Error('1件の入力データに含まれる添付が展開後80MiBを超えています');
+  if (repeatedBytes + new Blob([JSON.stringify(archive, null, 2)]).size < jsonLimit) return workspace;
+ }
+ return archive;
+}
+function unpackWorkspace(archive, fromStore) {
+ if (archive.formatVersion !== 1 || archive.workspace?.kind !== 'Workspace' ||
+     !Array.isArray(archive.workspace.history) || !Array.isArray(archive.contents) ||
+     !archive.contents.every(s => typeof s === 'string' && /^data:[^,]*;base64,/.test(s))) {
+  throw Error('添付をまとめた全体ファイルの形式が不正です');
+ }
+ return mapAttachmentStrings(archive.workspace, (content, state) => {
+  if (!content.startsWith('~')) return content;
+  if (content.startsWith('~~')) return content.slice(1);
+  const reference = content.slice(1);
+  if (!/^(0|[1-9]\d*)$/.test(reference) || !Object.hasOwn(archive.contents, reference)) {
+   throw Error('保存された添付への参照が不正です');
+  }
+  const original = archive.contents[reference];
+  state.attachmentBytes += original.length;
+  if (!fromStore && state.attachmentBytes > jsonLimit) throw Error('1件の入力データに含まれる添付が展開後80MiBを超えています');
+  return original;
+ });
+}
+function envelope(ws,kind){
+ if(kind==='TypeLibrary')return root.DocBench.exportTypeLibrary(ws.definition);
+ if(kind==='Workspace')return clone(packWorkspace(ws,true));
+ if(kind==='DocumentData') {
+  // Select the public current-state fields, including for legacy imports with embedded history.
+  const {kind,formatVersion,id,definitionId,values,modifiedAt,modifiedBy}=ws.data;
+  return clone({kind,formatVersion,id,definitionId,values,modifiedAt,modifiedBy});
+ }
+ const key=kind==='Definition'?'definition':'render';
+ return {...clone(ws[key]),history:{currentBranch:ws.currentBranch,branches:clone(ws.branches),nodes:ws.history.map(n=>({...clone(n),state:clone(n.state[key])}))}};
+}
+function checkKeys(value) {
+ if(!value || typeof value!=='object')return;
+ for(const key of Object.keys(value)) {
+  if(['__proto__','constructor','prototype'].includes(key))throw Error('予約プロパティを含むJSONは読み込めません');
+  checkKeys(value[key]);
+ }
+}
+function assertImport(v,{fromStore=false}={}){
+ if (!fromStore && JSON.stringify(v)?.length > jsonLimit) throw Error('読み込み上限は80MBです');
+ checkKeys(v);
+ if(v?.kind==='WorkspaceArchive')v=unpackWorkspace(v,fromStore);
+ if(!v || v.formatVersion!==1 || !['Workspace','Definition','RenderDefinition','DocumentData','TypeLibrary'].includes(v.kind))throw Error('DocBench形式v1のJSONを選んでください');
+ if(v.kind==='Workspace'){if(!v.definition||!v.render||!v.data||!Array.isArray(v.history)||!v.branches||!Object.hasOwn(v.branches,v.currentBranch))throw Error('Workspaceの必須構造がありません');const ids=new Set(v.history.map(n=>n.id));if(ids.size!==v.history.length||v.history.some(n=>!n.state||!Array.isArray(n.parents)||n.parents.some(p=>!ids.has(p)))||Object.values(v.branches).some(id=>!ids.has(id)))throw Error('履歴IDまたは親状態の参照が不正です');const active=new Set(),done=new Set(),map=new Map(v.history.map(n=>[n.id,n]));function walk(id){if(active.has(id))throw Error('履歴の循環参照を検出');if(done.has(id))return;active.add(id);for(const p of map.get(id).parents)walk(p);active.delete(id);done.add(id);}ids.forEach(walk);}normalizeOutputModels(v);return root.DocBench.normalizeTypeModels?root.DocBench.normalizeTypeModels(v):v;}
+root.DocBench={arrayItemField,arrayVariant,collectionVariantField,rowFields,collectionFields,editorChildren,fixedIntegerDigits,inputLabel,parseNumberInput,numberInputError,yearInputExample,types,clone,equal,uid,now,esc,safeKey,field,defaultValue,newRow,renderDocument,outputDocuments,outputDesigns,createOutputDocument,duplicateOutputDocument,normalizeRender,normalizeOutputModels,createWorkspace,sample,state,snapshot,checkout,ancestor,merge,diff,get,fieldAt,allFields,conditionTypes,schemaPath,conditionFields,conditionDependencyErrors,inputState,validateDefinition,validateData,packWorkspace,envelope,assertImport};
 if(typeof module!=='undefined')module.exports=root.DocBench;
 })(typeof globalThis!=='undefined'?globalThis:this);

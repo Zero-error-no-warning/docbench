@@ -27,16 +27,75 @@ function report(err){console.error(err);notify(err.message||String(err));}
 window.addEventListener('unhandledrejection',ev=>{report(ev.reason);});
 function openModal(title,html){if(!$('#modal').open)modalReturn=continuity.captureFocus();$('#modal-title').textContent=title;$('#modal-body').innerHTML=html;if(!$('#modal').open)$('#modal').showModal();}
 $('#modal-close').onclick=()=>$('#modal').close();
-function readStore(key){if(db)return new Promise((resolve,reject)=>{const r=db.transaction('workspaces').objectStore('workspaces').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});return Promise.resolve(JSON.parse(localStorage.getItem('docbench:'+key)||'null'));}
-function writeStore(key,value){if(db)return new Promise((resolve,reject)=>{const t=db.transaction('workspaces','readwrite');t.objectStore('workspaces').put(value,key);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});localStorage.setItem('docbench:'+key,JSON.stringify(value));return Promise.resolve();}
-async function autoSave(){try{await writeStore('current',D.clone(publishedWorkspace()));$('#save-status').textContent='このブラウザに保存済み';}catch(err){$('#save-status').textContent='自動保存できません';notify('自動保存できません。保存・読込からJSONを保存してください。');}}
-function scheduleSave(){clearTimeout(saveTimer);$('#save-status').textContent='保存中…';saveTimer=setTimeout(autoSave,350);}
+let workspaceReady = false, unsavedChanges = false, saveGeneration = 0;
+function readRawStore(key) {
+ if (!db) return Promise.resolve(localStorage.getItem('docbench:'+key));
+ return new Promise((resolve,reject)=>{
+  const request=db.transaction('workspaces').objectStore('workspaces').get(key);
+  request.onsuccess=()=>resolve(request.result);
+  request.onerror=()=>reject(request.error);
+ });
+}
+function requireWorkspace(value) {
+ if(value?.kind!=='Workspace' || !Array.isArray(value.definition?.fields) ||
+    !Array.isArray(value.render?.documents) || !value.render.documents.length ||
+    !value.data?.values || typeof value.data.values!=='object' || Array.isArray(value.data.values) ||
+    value.data.definitionId!==value.definition.id || value.render.definitionId!==value.definition.id) {
+  throw Error('案件全体のWorkspaceを読み込めません');
+ }
+ return value;
+}
+async function readStore(key) {
+ const raw=await readRawStore(key);
+ if((raw===null && !db) || raw===undefined)return null;
+ return requireWorkspace(D.assertImport(db?raw:JSON.parse(raw),{fromStore:true}));
+}
+function writeStore(key,workspace,preserveOriginal=false) {
+ const value=D.packWorkspace(workspace);
+ if(!db) {
+  const serialized=JSON.stringify(value);
+  if(preserveOriginal) {
+   const original=localStorage.getItem('docbench:current');
+   if(original!==null)localStorage.setItem('docbench:recovery-original',original);
+  }
+  localStorage.setItem('docbench:'+key,serialized);
+  return Promise.resolve();
+ }
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('workspaces','readwrite'),store=tx.objectStore('workspaces');
+  tx.oncomplete=resolve;
+  tx.onabort=()=>reject(tx.error||Error('保存を中断しました'));
+  if(preserveOriginal) {
+   const current=store.get('current');
+   current.onsuccess=()=>{
+    if(current.result!==undefined)store.put(current.result,'recovery-original');
+    store.put(value,key);
+   };
+  } else store.put(value,key);
+ });
+}
+async function autoSave(){
+ if(!workspaceReady)return;
+ const version=++saveGeneration;
+ try {
+  await writeStore('current',publishedWorkspace());
+  if(version===saveGeneration){unsavedChanges=false;$('#save-status').textContent='このブラウザに保存済み';}
+ }catch(err){$('#save-status').textContent='自動保存できません';notify('自動保存できません。保存・読込からJSONを保存してください。');}
+}
+function scheduleSave(){unsavedChanges=true;saveGeneration++;clearTimeout(saveTimer);$('#save-status').textContent='保存中…';saveTimer=setTimeout(autoSave,350);}
+async function downloadOriginal(key){
+ const raw=await readRawStore(key);
+ if(raw===undefined || (!db && raw===null))throw Error('退避した原本はありません');
+ const blob=new Blob([db?JSON.stringify(raw):raw],{type:'application/json'});
+ D.download(blob,'docbench-recovery-original.json');
+}
 function mutate(fn,refresh=true,preview=true){if(draftScreen){const before=D.clone(ws),trial=D.clone(formValues());fn();if(view==='definition'&&!D.equal(before.definition.fields,ws.definition.fields))definitionPreviewValues.set(ws.definition.id+':'+view,D.rebasePreviewValues(before.definition.fields,ws.definition.fields,trial,ws.actor));definitionDrafts.change(before,ws);if(refresh)render();else if(preview)updatePreview();updateHeader();syncDefinitionDraftUI();return;}undo.push(D.clone(ws));if(undo.length>40)undo.shift();redo=[];fn();publishedWs=ws;scheduleSave();if(refresh)render();else if(preview)updatePreview();updateHeader();}
 function updateHeader(){$('#workspace-title').textContent=ws.definition.title;$('#workspace-title').title=ws.definition.title;$('#definition-settings').hidden=userMode;$('#workspace-new').hidden=userMode;$('#branch-badge').textContent='⑂ '+ws.currentBranch;$('#actor').value=ws.actor;const draftState=definitionDrafts.status();$('#undo').disabled=!(draftScreen&&draftState.canUndo||undo.length);$('#redo').disabled=!(draftScreen&&draftState.canRedo||redo.length);document.body.classList.toggle('only-user',userMode);$('#mode-switch').textContent=userMode?'編集者画面へ':'入力者画面へ';$('#mode-switch').title=$('#mode-switch').textContent;$$('[data-view]').forEach(b=>(b.classList.toggle('active',b.dataset.view===view),b.setAttribute('aria-current',b.dataset.view===view?'page':'false')));}
 $('#undo').onclick=()=>{if(draftScreen&&definitionDraftHistory('undo'))return;if(!undo.length)return;usePublishedWorkspace();continuity.resetDrafts();redo.push(D.clone(ws));ws=undo.pop();publishedWs=ws;scheduleSave();render();};$('#redo').onclick=()=>{if(draftScreen&&definitionDraftHistory('redo'))return;if(!redo.length)return;usePublishedWorkspace();continuity.resetDrafts();undo.push(D.clone(ws));ws=redo.pop();publishedWs=ws;scheduleSave();render();};
 document.addEventListener('keydown',ev=>{if(!ev.defaultPrevented&&!ev.composedPath()[0]?.isContentEditable&&(ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'&&!['INPUT','TEXTAREA'].includes(ev.target.tagName)&&!ev.target.isContentEditable){ev.preventDefault();$(ev.shiftKey?'#redo':'#undo').click();}});
 $('#actor').onchange=ev=>mutate(()=>{ws.actor=ev.target.value.trim()||'作成者';},false);
 function syncModeFromURL(){
+ if(!workspaceReady)return;
  const nextUser=location.hash.toLowerCase()!=='#editor';
  if(nextUser===userMode)return;
  if(!userMode&&['types','definition','render','rules'].includes(view))editorView=view;
@@ -59,8 +118,8 @@ $('#definition-settings').onclick=()=>{
 $('#workspace-new').onclick=()=>{
  if(userMode)return;usePublishedWorkspace();publishedModal=true;
  openModal('新規書類を作成','<label>書類名<input id="new-workspace-title" value="新しい書類" maxlength="200"></label><label>入力者への説明<textarea id="new-workspace-description"></textarea></label><label>最初の書類の出力形式<select id="new-workspace-format">'+options(D.formats.map(format=>({value:format,label:D.formatNames[format]})),'docx')+'</select></label><p class="muted">入力項目・入力値・出力デザインが空の新規書類を作成します。現在の内容は自動バックアップに残し、Undoでも戻せます。</p><div class="button-row"><button id="workspace-save-current">現在の全体を保存</button><button id="workspace-create" class="primary">新規作成</button></div>');
- $('#workspace-save-current').onclick=()=>D.download(D.encodeJSON(D.envelope(publishedWorkspace(),'Workspace'),false),'docbench-workspace.json');
- $('#workspace-create').onclick=async()=>{const title=$('#new-workspace-title').value.trim(),description=$('#new-workspace-description').value,format=$('#new-workspace-format').value;if(!title){notify('書類名を入力してください');$('#new-workspace-title').focus();return;}const button=$('#workspace-create');button.disabled=true;try{await writeStore('backup',D.clone(ws));mutate(()=>{ws=D.createWorkspace(title,ws.actor,format,description);selected=typeSelected=typeFieldSelected=selectedRuleId=ruleFocusTarget=ruleViewport=ruleSearch=editorDocumentId=outputDocumentId=canvasSelected=canvasRange=null;errors=[];view=editorView='definition';});$('#modal').close();notify('空の新規書類を作成しました');}catch(err){report(err);if(button.isConnected)button.disabled=false;}};
+ $('#workspace-save-current').onclick=()=>{try{D.download(D.encodeJSON(D.envelope(publishedWorkspace(),'Workspace'),false),'docbench-workspace.json');}catch(err){report(err);}};
+ $('#workspace-create').onclick=async()=>{const title=$('#new-workspace-title').value.trim(),description=$('#new-workspace-description').value,format=$('#new-workspace-format').value;if(!title){notify('書類名を入力してください');$('#new-workspace-title').focus();return;}const button=$('#workspace-create');button.disabled=true;try{await writeStore('backup',ws);mutate(()=>{ws=D.createWorkspace(title,ws.actor,format,description);selected=typeSelected=typeFieldSelected=selectedRuleId=ruleFocusTarget=ruleViewport=ruleSearch=editorDocumentId=outputDocumentId=canvasSelected=canvasRange=null;errors=[];view=editorView='definition';});$('#modal').close();notify('空の新規書類を作成しました');}catch(err){report(err);if(button.isConnected)button.disabled=false;}};
 };
 
 let sidebarCollapsed=false,mobileSidebarOpen=false;const narrowSidebar=matchMedia('(max-width:850px)');try{sidebarCollapsed=localStorage.getItem('docbench:sidebarCollapsed')==='true';}catch{}
@@ -576,7 +635,7 @@ function openWordImport(){
  const input=$('#word-import-file'),apply=$('#word-import-apply'),title=$('#word-import-title'),status=$('#word-import-status'),details=$('#word-import-details');
  $('#word-import-cancel').onclick=()=>$('#modal').close();
  input.onchange=async()=>{const token=++request;prepared=null;apply.disabled=true;title.disabled=true;details.replaceChildren();const file=input.files[0];if(!file){status.textContent='';return;}status.setAttribute('role','status');status.textContent='Word文書を読み込んでいます…';try{const result=await D.importDOCX(file);if(token!==request||!input.isConnected||!$('#modal').open)return;prepared=result;title.value=result.document.title;title.disabled=false;details.innerHTML=wordImportReportHTML(result.report)+'<details><summary>取り込む本文を確認</summary><pre class="word-import-text">'+e(D.richSourceText(result.document.designs.docx.blocks[0].content).slice(0,8000))+'</pre></details>';status.textContent='取り込み内容を確認してから追加してください。';apply.disabled=false;}catch(err){if(token===request&&input.isConnected){status.textContent=err.message;status.setAttribute('role','alert');}}};
- apply.onclick=async()=>{if(!prepared)return;const name=title.value.trim();if(!name){title.focus();notify('書類名を入力してください');return;}apply.disabled=true;try{const imported=D.clone(prepared.document);imported.title=name;const candidate=D.clone(ws.render);candidate.documents.push(imported);const check=D.validateDefinition(ws.definition,candidate);if(check.errors.length)throw Error(check.errors[0].message||'出力定義を確認してください');await writeStore('backup',D.clone(ws));mutate(()=>{ws.render.documents.push(imported);editorDocumentId=imported.id;canvasSelected=null;canvasRange=null;view='render';editorView='render';errors=[];});$('#modal').close();notify('Word様式を新しい出力書類として追加しました');}catch(err){apply.disabled=false;report(err);}};
+ apply.onclick=async()=>{if(!prepared)return;const name=title.value.trim();if(!name){title.focus();notify('書類名を入力してください');return;}apply.disabled=true;try{const imported=D.clone(prepared.document);imported.title=name;const candidate=D.clone(ws.render);candidate.documents.push(imported);const check=D.validateDefinition(ws.definition,candidate);if(check.errors.length)throw Error(check.errors[0].message||'出力定義を確認してください');await writeStore('backup',ws);mutate(()=>{ws.render.documents.push(imported);editorDocumentId=imported.id;canvasSelected=null;canvasRange=null;view='render';editorView='render';errors=[];});$('#modal').close();notify('Word様式を新しい出力書類として追加しました');}catch(err){apply.disabled=false;report(err);}};
 }
 function releasePreview(){if(previewURL){URL.revokeObjectURL(previewURL);previewURL=null;}}
 window.addEventListener('pagehide',releasePreview);
@@ -650,19 +709,26 @@ function compactWorkHeader(){
 // Blur/change handlers may request a render while the current DOM is being replaced.
 function render(){if(continuity.defer('render',render))return;prepareDefinitionWorkspace();if(view==='rules'&&typeRuleScope&&!typeRuleOwner(ws)){typeRuleScope=null;view=editorView='types';}const editing=continuity.capture(),wordTab=wordWorkspaceUI?.tab?.();if(rendering){renderAgain=true;return;}rendering=true;try{wordWorkspaceUI?.destroy();wordWorkspaceUI=null;paneLayout?.destroy();paneLayout=null;for(const el of $$('#app [data-disclosure]'))if(el.disclosureKey)disclosureState.set(el.disclosureKey,el.open);if(ruleCanvas)ruleViewport=ruleCanvas.capture();ruleAbort?.abort();ruleAbort=null;ruleMount++;ruleCanvas?.destroy();ruleCanvas=null;reconcileDocuments();const typeUI=D.captureTypeEditor($('#app')),definitionUI=captureDefinitionUI(),wordSelection=canvasController?.capture?.();canvasController?.destroy?.();canvasController=null;wordCellSelectionKey=null;releasePreview();updateHeader();if(userMode&&['types','definition','render','rules'].includes(view))view='form';$('#app').dataset.screen=view;$('#app').dataset.definitionId=view==='rules'&&typeRuleScope?rulesDefinition().id:ws.definition.id;$('#app').dataset.format=view==='render'?activeDocument().outputFormat:'';document.body.classList.toggle('word-authoring',view==='render'&&activeDocument().outputFormat==='docx');if(view==='types')renderTypes();else if(view==='definition')renderDefinition();else if(view==='rules')renderRules();else if(view==='render')renderOutput();else if(view==='form')renderForm();else renderHelp();compactWorkHeader();D.mountWorkbenchUI($('#app'),view,ws.definition);D.mountDefinitionEditorUI($('#app'),view,ws.definition,openTypeLibrary);D.mountTaskFlow($('#app'),view,view==='rules'&&typeRuleScope?rulesDefinition():ws.definition,{render,typeSelected,ruleSelected:selectedRuleId});if(view==='form')D.mountInputSections($('#app'));mountDefinitionDraftUI();D.mountWorkflowShell?.($('#app'),view,{back:relatedNavigation.at(-1)?.definition===ws.definition.id?returnToOrigin:null,context:view==='rules'&&typeRuleScope?typeRuleContextName(typeRuleOwner(ws)):null});if(view==='rules')renderRuleExplanation();paneLayout=D.mountPaneLayout($('#app'),view);restoreDisclosures();canvasController?.restore?.(wordSelection);wordWorkspaceUI?.restoreTab?.(wordTab);continuity.restore(editing);updateHeader();restoreDefinitionUI(definitionUI);D.restoreTypeEditor($('#app'),typeUI);continuity.restore(editing);}finally{rendering=false;if(renderAgain){renderAgain=false;queueMicrotask(render);}}}
 function normalizeValues(fs,old){return Object.fromEntries(fs.map(f=>{let v=old?.[f.key];if(v===undefined)v=D.defaultValue(f,ws.actor);else if(f.type==='Object')v=normalizeValues(f.fields||[],v);else if(f.type==='Union'){const branch=D.arrayVariant(f,v);if(branch)v=normalizeValues([branch],v);}else if(['Array','Table'].includes(f.type)&&Array.isArray(v)&&f.fields)v=v.map(r=>({...Object.fromEntries(Object.entries(r).filter(([k])=>k.startsWith('_'))),...(f.itemVariants&&!D.arrayVariant(f,r)?r:normalizeValues(f.itemVariants?D.rowFields(f,r):f.fields,r))}));return [f.key,v];}));}
-function openFiles(preselect='Workspace'){usePublishedWorkspace();publishedModal=true;const kinds=[{value:'Workspace',label:'全体（履歴・派生を含む）'},...(!userMode?[{value:'TypeLibrary',label:'型ライブラリ'},{value:'Definition',label:'要件定義 / Definition'},{value:'RenderDefinition',label:'出力定義 / Render Definition'}]:[]),{value:'DocumentData',label:'入力データ / Document Data'}];if(userMode&&preselect==='Workspace')preselect='DocumentData';openModal('保存・読込','<div class="dialog-grid"><section><h3>保存する</h3><p class="muted">共有・持ち出しの前にJSONを保存してください。添付の内容も含まれます。</p>'+(!userMode&&D.ruleGraph(ws.definition).nodes.length?'<p class="muted">条件グラフは要件定義に保存します。出力条件を変更した場合は「全体」を保存するか、要件定義と出力定義の両方を保存してください。</p>':'')+'<label>保存対象<select id="file-kind">'+options(kinds,preselect)+'</select></label><label class="check"><input id="gzip" type="checkbox">gzipで圧縮する（.json.gz）</label><div class="button-row"><button id="file-save" class="primary">JSONを保存</button><button id="json-show">JSONを表示</button></div><div id="json-content"></div></section><section><h3>読み込む</h3><p class="muted">定義・出力・入力・全体のJSONまたはgzipを読み込みます。</p><div class="file-drop"><input id="file-load" type="file" accept=".json,.gz,application/json,application/gzip"><p class="muted" style="margin:12px 0 0">ファイルの種類は内容から自動判定します。</p></div><details><summary>JSONを貼り付けて読み込む</summary><textarea id="json-paste" class="code-editor" placeholder="JSONを貼り付け"></textarea><button id="paste-load">読み込む</button></details><details><summary>自動バックアップから復元</summary><p class="muted">直近のスナップショット記録前・読込前の状態を復元します。</p><button id="restore-backup">バックアップを確認</button></details></section></div>');
- $('#file-save').onclick=()=>{const kind=$('#file-kind').value,gzip=$('#gzip').checked;D.download(D.encodeJSON(D.envelope(publishedWorkspace(),kind),gzip),'docbench-'+kind.toLowerCase()+'.json'+(gzip?'.gz':''));notify('JSONを保存しました');};
- $('#json-show').onclick=()=>{$('#json-content').innerHTML='<textarea id="json-display" class="code-editor" readonly></textarea><button id="json-copy" class="small">コピー</button>';$('#json-display').value=JSON.stringify(D.envelope(publishedWorkspace(),$('#file-kind').value),null,2);$('#json-copy').onclick=()=>copyText($('#json-display'));};
+function openFiles(preselect='Workspace'){usePublishedWorkspace();publishedModal=true;const kinds=[{value:'Workspace',label:'編集を引き継ぐ全体ファイル（履歴・派生・添付を含む）'},...(!userMode?[{value:'TypeLibrary',label:'型ライブラリ'},{value:'Definition',label:'要件定義 / Definition'},{value:'RenderDefinition',label:'出力定義 / Render Definition'}]:[]),{value:'DocumentData',label:'提出用の入力データ（現在値・現在の添付）'}];if(userMode&&preselect==='Workspace')preselect='DocumentData';openModal('保存・読込','<div class="dialog-grid"><section><h3>保存する</h3><p class="muted">提出用には現在の入力値と添付を保存します。「全体」には過去の入力値と添付も含まれます。</p>'+(!userMode&&D.ruleGraph(ws.definition).nodes.length?'<p class="muted">条件グラフは要件定義に保存します。出力条件を変更した場合は「全体」を保存するか、要件定義と出力定義の両方を保存してください。</p>':'')+'<label>保存対象<select id="file-kind">'+options(kinds,preselect)+'</select></label><label class="check"><input id="gzip" type="checkbox">gzipで圧縮する（.json.gz）</label><div class="button-row"><button id="file-save" class="primary">JSONを保存</button><button id="json-show">JSONを表示</button></div><div id="json-content"></div></section><section><h3>読み込む</h3><p class="muted">定義・出力・入力・全体のJSONまたはgzipを読み込みます。</p><div class="file-drop"><input id="file-load" type="file" accept=".json,.gz,application/json,application/gzip"><p class="muted" style="margin:12px 0 0">ファイルの種類は内容から自動判定します。</p></div><details><summary>JSONを貼り付けて読み込む</summary><textarea id="json-paste" class="code-editor" placeholder="JSONを貼り付け"></textarea><button id="paste-load">読み込む</button></details><details><summary>自動バックアップから復元</summary><p class="muted">直近のスナップショット記録前・読込前の状態を復元します。</p><button id="restore-backup">バックアップを確認</button><button id="recovery-original-save" hidden>復旧前の原本をダウンロード</button></details></section></div>');
+ const recoveryDownload=$('#recovery-original-save');
+ // Check existence without reading a potentially large recovery file.
+ if(db){const request=db.transaction('workspaces').objectStore('workspaces').count('recovery-original');request.onsuccess=()=>{recoveryDownload.hidden=!request.result;};}
+ else recoveryDownload.hidden=localStorage.getItem('docbench:recovery-original')===null;
+ recoveryDownload.onclick=()=>downloadOriginal('recovery-original').catch(report);
+ const updateSaveAction=()=>{$('#file-save').textContent=$('#file-kind').value==='DocumentData'?'提出用JSONを保存':'JSONを保存';$('#json-content').replaceChildren();};
+ $('#file-kind').onchange=updateSaveAction;updateSaveAction();
+ $('#file-save').onclick=()=>{try{const kind=$('#file-kind').value,gzip=$('#gzip').checked;D.download(D.encodeJSON(D.envelope(publishedWorkspace(),kind),gzip),'docbench-'+kind.toLowerCase()+'.json'+(gzip?'.gz':''));notify('JSONを保存しました');}catch(err){report(err);}};
+ $('#json-show').onclick=()=>{try{$('#json-content').innerHTML='<textarea id="json-display" class="code-editor" readonly></textarea><button id="json-copy" class="small">コピー</button>';$('#json-display').value=JSON.stringify(D.envelope(publishedWorkspace(),$('#file-kind').value),null,2);$('#json-copy').onclick=()=>copyText($('#json-display'));}catch(err){report(err);}};
  if(!userMode){$('#modal-body .file-drop').insertAdjacentHTML('afterend','<button id="word-import-shortcut" type="button" style="margin:12px 0">Word様式（.docx）を取り込む</button>');$('#word-import-shortcut').onclick=openWordImport;}
  $('#file-load').onchange=async ev=>{try{if(ev.target.files[0])confirmImport(await D.decodeJSON(ev.target.files[0]));}catch(err){report(err);}};$('#paste-load').onclick=()=>{try{confirmImport(D.assertImport(JSON.parse($('#json-paste').value)));}catch(err){report(err);}};
- $('#restore-backup').onclick=async()=>{try{const backup=await readStore('backup');if(!backup){notify('バックアップはまだありません');return;}confirmImport(D.assertImport(backup));}catch(err){report(err);}};
+ $('#restore-backup').onclick=async()=>{try{const backup=await readStore('backup');if(!backup){notify('バックアップはまだありません');return;}confirmImport(backup);}catch(err){report(err);}};
 }
 async function copyText(el){try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(el.value);notify('コピーしました');}else{el.focus();el.select();if(document.execCommand('copy'))notify('コピーしました');else notify('選択された文字をCtrl+Cでコピーしてください');}}catch{el.focus();el.select();notify('選択された文字をCtrl+Cでコピーしてください');}}
 function validateIncoming(v){if(v.kind==='TypeLibrary'){if(userMode)throw Error('型ライブラリは編集者画面で読み込んでください');D.importTypeLibrary(ws.definition,v);return;}const def=v.kind==='Definition'?v:v.kind==='Workspace'?v.definition:ws.definition,render=v.kind==='RenderDefinition'?v:v.kind==='Workspace'?v.render:null;
  const checked=D.validateDefinition(def,render);if(checked.errors.length)throw Error('読み込む定義に問題があります: '+checked.errors.map(x=>x.path+' '+x.message).slice(0,5).join(' / '));
  if(v.kind==='DocumentData'&&(!v.values||typeof v.values!=='object'))throw Error('入力データにvaluesがありません');if(['DocumentData','RenderDefinition'].includes(v.kind)&&v.definitionId!==ws.definition.id)throw Error('現在の要件定義とIDが一致しません。対応するDefinitionを先に読み込んでください。');
  if(v.kind==='Workspace'&&(v.data.definitionId!==v.definition.id||v.render.definitionId!==v.definition.id))throw Error('全体ファイル内の要件定義IDが一致しません');}
-function confirmImport(v){try{v=D.assertImport(v);validateIncoming(v);}catch(err){report(err);return;}if(v.kind==='TypeLibrary'){const merged=D.importTypeLibrary(ws.definition,v);openModal('型ライブラリを読み込む','<p>型 '+v.typeDefinitions.length+' 件をこの書式へコピーします。同じIDで定義が異なる型は別の型として追加し、既存の項目と入力値を保持します。</p><div class="button-row"><button id="import-confirm" class="primary">読み込む</button><button id="import-cancel">キャンセル</button></div>');$('#import-cancel').onclick=()=>$('#modal').close();$('#import-confirm').onclick=async()=>{try{await writeStore('backup',D.clone(ws));mutate(()=>{D.snapshot(ws,'型ライブラリ読込前');ws.definition.typeDefinitions=merged;D.snapshot(ws,'型ライブラリを読み込み');});$('#modal').close();notify('型ライブラリを読み込みました');}catch(err){report(err);}};return;}openModal('読込内容を確認','<p><strong>'+e(v.kind)+'</strong> を読み込みます。</p><p class="muted">現在の'+(v.kind==='Workspace'?'全体':v.kind==='Definition'?'要件定義':v.kind==='RenderDefinition'?'出力定義':'入力データ')+'を置き換えます。現在の内容はバックアップに残します。</p><div class="button-row"><button id="import-confirm" class="primary">読み込む</button><button id="import-cancel">キャンセル</button></div>');$('#import-cancel').onclick=()=>$('#modal').close();$('#import-confirm').onclick=async()=>{try{await writeStore('backup',D.clone(ws));mutate(()=>{const incoming=D.clone(v);delete incoming.history;if(v.kind==='Workspace'){ws=D.clone(v);selected=null;}else{D.snapshot(ws,'読込前の状態');if(v.kind==='Definition'){ws.definition=incoming;ws.data.values=normalizeValues(incoming.fields,ws.data.values);ws.data.definitionId=incoming.id;ws.render.definitionId=incoming.id;selected=null;}if(v.kind==='RenderDefinition')ws.render=incoming;if(v.kind==='DocumentData')ws.data=incoming;D.snapshot(ws,v.kind+'を読み込み');}errors=[];});$('#modal').close();notify('読み込みました');}catch(err){report(err);}};}
+function confirmImport(v){try{validateIncoming(v);}catch(err){report(err);return;}if(v.kind==='TypeLibrary'){const merged=D.importTypeLibrary(ws.definition,v);openModal('型ライブラリを読み込む','<p>型 '+v.typeDefinitions.length+' 件をこの書式へコピーします。同じIDで定義が異なる型は別の型として追加し、既存の項目と入力値を保持します。</p><div class="button-row"><button id="import-confirm" class="primary">読み込む</button><button id="import-cancel">キャンセル</button></div>');$('#import-cancel').onclick=()=>$('#modal').close();$('#import-confirm').onclick=async()=>{try{await writeStore('backup',ws);mutate(()=>{D.snapshot(ws,'型ライブラリ読込前');ws.definition.typeDefinitions=merged;D.snapshot(ws,'型ライブラリを読み込み');});$('#modal').close();notify('型ライブラリを読み込みました');}catch(err){report(err);}};return;}openModal('読込内容を確認','<p><strong>'+e(v.kind)+'</strong> を読み込みます。</p><p class="muted">現在の'+(v.kind==='Workspace'?'全体':v.kind==='Definition'?'要件定義':v.kind==='RenderDefinition'?'出力定義':'入力データ')+'を置き換えます。現在の内容はバックアップに残します。</p><div class="button-row"><button id="import-confirm" class="primary">読み込む</button><button id="import-cancel">キャンセル</button></div>');$('#import-cancel').onclick=()=>$('#modal').close();$('#import-confirm').onclick=async()=>{try{await writeStore('backup',ws);mutate(()=>{const incoming=D.clone(v);delete incoming.history;if(v.kind==='Workspace'){ws=D.clone(v);selected=null;}else{D.snapshot(ws,'読込前の状態');if(v.kind==='Definition'){ws.definition=incoming;ws.data.values=normalizeValues(incoming.fields,ws.data.values);ws.data.definitionId=incoming.id;ws.render.definitionId=incoming.id;selected=null;}if(v.kind==='RenderDefinition')ws.render=incoming;if(v.kind==='DocumentData')ws.data=incoming;D.snapshot(ws,v.kind+'を読み込み');}errors=[];});$('#modal').close();notify('読み込みました');}catch(err){report(err);}};}
 function openReference(kind){
  const isDefinition=kind==='definition',value=isDefinition?JSON.stringify(ws.definition,null,2):D.specification;
  openModal(isDefinition?'項目定義（Definition）':'出力定義の仕様','<p class="muted">'+(isDefinition?'現在の入力項目・型・入力規則をJSONで表示します。LLMに出力デザインを依頼する際に、この定義と出力仕様を渡してください。':'公開JSON仕様です。形式別の配置・書式・参照方法を含みます。LLMにはこの仕様と現在の項目定義を渡してください。')+'</p><div class="button-row"><button id="reference-save" class="primary">保存</button><button id="reference-copy">コピー</button><button id="reference-select">全選択</button><button id="reference-other">'+(isDefinition?'出力定義の仕様を表示':'項目定義を表示')+'</button></div><textarea id="reference-text" class="code-editor reference-text" readonly aria-label="'+(isDefinition?'項目定義JSON':'公開JSON仕様')+'"></textarea>');
@@ -677,7 +743,7 @@ $('#specification-open').onclick=()=>openReference('specification');
 $('#files-open').onclick=()=>openFiles();
 function dirty(){const head=ws.history.find(n=>n.id===ws.branches[ws.currentBranch]);return !D.equal(head?.state,D.state(ws));}
 function showHistory(){usePublishedWorkspace();publishedModal=true;const head=ws.branches[ws.currentBranch],nodes=[...ws.history].reverse();openModal('履歴・派生','<div class="dialog-grid"><section><h3>現在の状態を記録</h3><p class="muted">'+e(ws.currentBranch)+' '+(dirty()?'· 未記録の編集があります':'· 記録済み')+'</p><label>変更内容<input id="snapshot-message" placeholder="例：提出版 / 予算説明追記"></label><button id="snapshot-create" class="primary">スナップショットを記録</button><hr style="border:0;border-top:1px solid var(--line);margin:22px 0"><h3>派生と統合</h3><label>派生先<select id="branch-select">'+options(Object.keys(ws.branches),ws.currentBranch)+'</select></label><div class="button-row"><button id="branch-switch">切り替え</button><button id="branch-merge">現在の版へマージ</button></div><label style="margin-top:15px">新しい派生名<input id="new-branch" placeholder="例：室長修正版"></label><button id="branch-create">この状態から派生</button><details><summary>他の人の修正版を取り込む</summary><p class="muted">同じ全体ファイルから派生したWorkspaceを選びます。共通の履歴IDで関連付けます。</p><input id="branch-import" type="file" accept=".json,.gz"></details><details open><summary>差分表示</summary><label>比較元<select id="diff-from">'+options(nodes.map(n=>({value:n.id,label:n.message+' · '+n.author})),head)+'</select></label><label>比較先<select id="diff-to">'+options([{value:'working',label:'現在の編集中の状態'},...nodes.map(n=>({value:n.id,label:n.message+' · '+n.author}))],'working')+'</select></label><button id="diff-show">差分を表示</button></details></section><section><h3>状態の履歴 <span class="badge">'+nodes.length+'</span></h3>'+nodes.map(n=>'<article class="history-node"><h3>'+e(n.message)+' '+(n.id===head?'<span class="badge">現在の親状態</span>':'')+'</h3><div class="history-meta">'+e(n.author)+' · '+new Date(n.createdAt).toLocaleString('ja-JP')+'<br>親：'+e(n.parents.map(p=>ws.history.find(x=>x.id===p)?.message||p).join(' ＋ ')||'なし')+'<br>'+e(n.id)+'</div>'+Object.entries(ws.branches).filter(([,id])=>id===n.id).map(([name])=>'<span class="badge">⑂ '+e(name)+'</span>').join(' ')+(n.comments||[]).map(c=>'<div class="comment">'+e(c.author)+'：'+e(c.text)+'</div>').join('')+'<div class="history-tools"><input data-comment-input="'+n.id+'" aria-label="コメント" placeholder="指摘・対応内容"><button data-comment="'+n.id+'" class="small">コメント</button><button data-restore="'+n.id+'" class="small">復元</button></div></article>').join('')+'</section></div>');
- $('#snapshot-create').onclick=async()=>{const message=$('#snapshot-message').value,controls=$$('#modal-body input,#modal-body select,#modal-body button');controls.forEach(el=>el.disabled=true);$('#snapshot-create').textContent='記録中…';try{await writeStore('backup',D.clone(ws));mutate(()=>D.snapshot(ws,message));showHistory();}catch(err){report(err);}finally{controls.forEach(el=>el.disabled=false);}};
+ $('#snapshot-create').onclick=async()=>{const message=$('#snapshot-message').value,controls=$$('#modal-body input,#modal-body select,#modal-body button');controls.forEach(el=>el.disabled=true);$('#snapshot-create').textContent='記録中…';try{await writeStore('backup',ws);mutate(()=>D.snapshot(ws,message));showHistory();}catch(err){report(err);}finally{controls.forEach(el=>el.disabled=false);}};
  $('#branch-create').onclick=()=>{const name=$('#new-branch').value.trim();if(!name||name.length>80||['__proto__','constructor','prototype'].includes(name)||Object.hasOwn(ws.branches,name)){notify('80文字以内の一意な派生名を入力してください');return;}mutate(()=>{if(dirty())D.snapshot(ws,'派生前の編集を記録');ws.branches[name]=ws.branches[ws.currentBranch];ws.currentBranch=name;});showHistory();};
  $('#branch-switch').onclick=()=>{const name=$('#branch-select').value;if(name===ws.currentBranch)return;mutate(()=>{if(dirty())D.snapshot(ws,'切り替え前の編集を記録');D.checkout(ws,name);selected=null;errors=[];});showHistory();};
  $('#branch-merge').onclick=()=>beginMerge($('#branch-select').value);
@@ -694,15 +760,73 @@ function showMerge(){const m=mergeSession,r=mergedResult();openModal('マージ�
  $$('[data-resolve]').forEach(b=>b.onclick=()=>{const c=r.conflicts[Number(b.dataset.conflict)],mode=b.dataset.resolve;try{const choice={mode};if(mode==='custom')choice.value=JSON.parse($$('[data-custom]').find(x=>x.dataset.custom===b.dataset.conflict).value);m.choices[c.path]=choice;showMerge();}catch(err){report(err);}});
  $('#merge-cancel').onclick=()=>{mergeSession=null;$('#modal').close();};$('#merge-reset').onclick=()=>{m.choices={};delete m.editedState;showMerge();};
  $('#merged-edit').onclick=()=>{if(r.conflicts.length){notify('先に項目単位の競合を解決してください');return;}try{const edited=JSON.parse($('#merged-json').value);D.assertImport({kind:'Workspace',formatVersion:1,definition:edited.definition,render:edited.render,data:edited.data,history:ws.history,branches:ws.branches,currentBranch:ws.currentBranch});const check=[...D.validateDefinition(edited.definition,edited.render).errors,...D.validateData(edited.definition,edited.data.values)];if(check.length){notify(check.slice(0,3).map(x=>x.path+': '+x.message).join(' / '));return;}m.editedState=edited;showMerge();}catch(err){report(err);}};
- $('#merge-finish').onclick=async()=>{const final=mergedResult();if(final.conflicts.length||final.validation.length)return;$('#merge-finish').disabled=true;$('#merge-finish').textContent='保存中…';try{await writeStore('backup',D.clone(ws));mutate(()=>{Object.assign(ws,D.clone(final.value));D.snapshot(ws,'マージ：'+m.branch,[m.leftId,m.rightId]);selected=null;errors=[];});mergeSession=null;$('#modal').close();notify('マージしました');}catch(err){report(err);}};
+ $('#merge-finish').onclick=async()=>{const final=mergedResult();if(final.conflicts.length||final.validation.length)return;$('#merge-finish').disabled=true;$('#merge-finish').textContent='保存中…';try{await writeStore('backup',ws);mutate(()=>{Object.assign(ws,D.clone(final.value));D.snapshot(ws,'マージ：'+m.branch,[m.leftId,m.rightId]);selected=null;errors=[];});mergeSession=null;$('#modal').close();notify('マージしました');}catch(err){report(err);}};
 }
-async function init(){try{db=await new Promise((resolve,reject)=>{const request=indexedDB.open('docbench-workspace-v1',1);request.onupgradeneeded=()=>request.result.createObjectStore('workspaces');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(Error('保存領域が使用中です'));});}catch{db=null;}
- try{const saved=await readStore('current');ws=saved?D.assertImport(saved):D.sample();}catch(err){ws=D.sample();notify('保存済みデータを読み込めません。JSONから復元してください。');}
- userMode=location.hash.toLowerCase()!=='#editor';view=userMode?'form':'definition';selected=ws.definition.fields[0]?.id;render();await autoSave();
- // Stable public API for offline integration and browser QA.
- rootAPI();
+function showRecovery(error) {
+ workspaceReady=false;
+ clearTimeout(saveTimer);
+ $('#save-status').textContent='復旧待ち';
+ $('.topbar').inert=true;
+ $('#app-sidebar').inert=true;
+ const host=$('#app');
+ host.innerHTML='<section class="panel"><div class="panel-body"><h2>保存済みの案件を復元</h2><p>原本を保持し、自動保存を停止しました。</p><p role="status" id="recovery-status"></p><div class="button-row"><button id="recovery-download">原本をダウンロード</button><button id="recovery-retry">再読み込み</button></div><h3>復元する案件を選ぶ</h3><button id="recovery-backup">自動バックアップを確認</button><label>全体ファイルから復元<input type="file" id="recovery-file" accept=".json,.gz"></label><p id="recovery-choice" role="status"></p><button id="recovery-apply" class="primary" disabled>この案件を復元</button></div></section>';
+ $('#recovery-status').textContent=error.message;
+ $('#recovery-download').onclick=()=>downloadOriginal('current').catch(report);
+ $('#recovery-retry').onclick=()=>location.reload();
+ let candidate;
+ const apply=$('#recovery-apply'),choice=$('#recovery-choice'),file=$('#recovery-file'),backup=$('#recovery-backup');
+ async function select(load){
+  candidate=null;apply.disabled=true;backup.disabled=true;file.disabled=true;
+  try {
+   const value=await load();
+   if(!value)throw Error('自動バックアップはありません');
+   candidate=requireWorkspace(value);
+   choice.textContent=candidate.definition.title+'（履歴 '+candidate.history.length+'件）。復元前の原本も退避します。';
+   apply.disabled=false;
+  }catch(err){choice.textContent=err.message;}
+  finally{backup.disabled=false;file.disabled=false;}
+ }
+ backup.onclick=()=>select(()=>readStore('backup'));
+ file.onchange=()=>{if(file.files[0])select(()=>D.decodeJSON(file.files[0]));};
+ apply.onclick=async()=>{
+  apply.disabled=true;backup.disabled=true;file.disabled=true;
+  try {
+   await writeStore('current',candidate,true);
+   location.reload();
+  }catch(err){choice.textContent=err.message;apply.disabled=false;backup.disabled=false;file.disabled=false;}
+ };
+}
+async function init(){
+ try {
+  if(window.indexedDB)db=await new Promise((resolve,reject)=>{
+   let blocked=false;
+   const request=indexedDB.open('docbench-workspace-v1',1);
+   request.onupgradeneeded=()=>request.result.createObjectStore('workspaces');
+   request.onsuccess=()=>{if(blocked)request.result.close();else resolve(request.result);};
+   request.onerror=()=>reject(request.error);
+   request.onblocked=()=>{blocked=true;reject(Error('ほかのタブが保存領域を使用しています'));};
+  });
+ }catch(err){
+  // Some browsers disable IndexedDB altogether, but still support localStorage.
+  if(!['SecurityError','NotSupportedError'].includes(err.name)){
+   $('.topbar').inert=true;$('#app-sidebar').inert=true;$('#save-status').textContent='復旧待ち';
+   $('#app').innerHTML='<section class="panel"><div class="panel-body"><h2>保存領域を開けません</h2><p>案件の自動保存を停止しました。</p><p id="storage-error"></p><button id="storage-retry">再読み込み</button></div></section>';
+   $('#storage-error').textContent=err.message;$('#storage-retry').onclick=()=>location.reload();
+   return;
+  }
+ }
+ try {
+  const saved=await readStore('current');
+  ws=saved||D.sample();
+  userMode=location.hash.toLowerCase()!=='#editor';view=userMode?'form':'definition';selected=ws.definition.fields[0]?.id;
+  render();
+  workspaceReady=true;
+  if(saved)$('#save-status').textContent='このブラウザに保存済み';
+  else await autoSave();
+  rootAPI();
+ }catch(err){showRecovery(err);}
 }
 function rootAPI(){window.DocBenchApp={getWorkspace:()=>D.clone(ws),getPublishedWorkspace:()=>D.clone(publishedWorkspace()),getPreviewValues:()=>D.clone(formValues()),applyDefinitionDraft,definitionDraftStatus:()=>definitionDrafts.status(),setWorkspace:value=>{value=D.assertImport(D.clone(value));validateIncoming(value);usePublishedWorkspace();definitionDrafts.reset(value.definition.id);definitionPreviewValues.clear();typeRulePreviewValues.clear();typeRuleScope=null;relatedNavigation.length=0;continuity.resetDrafts();mutate(()=>{ws=D.clone(value);selected=null;errors=[];});},save:autoSave,showHistory,openFiles};}
-window.addEventListener('pagehide',()=>{if(draftScreen)definitionDrafts.capture(ws);clearTimeout(saveTimer);autoSave();});
+window.addEventListener('pagehide',()=>{if(!workspaceReady)return;if(draftScreen)definitionDrafts.capture(ws);clearTimeout(saveTimer);if(unsavedChanges)autoSave();});
 init().catch(report);
 })();
