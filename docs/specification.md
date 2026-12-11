@@ -578,7 +578,9 @@ Snapshot = {
 
 履歴は親参照を持つDAG。通常状態は親1つ、マージ後は親2つ、初期状態は親なし。履歴IDが同じなら状態と親は同じでなければならない。循環参照、参照先のない親、重複IDを取込時に拒否する。コメントは状態への追加情報で、共通IDで重複除去して取込可能。
 
-単独ファイルの`history`は`{currentBranch, branches, nodes}`で、各nodesのstateは当該種類の文書だけを保存する。Definition/Render Definitionの共有にDocument Dataや添付を含めない。独立ファイルの読込は現在のWorkspaceへ新しい変更状態として記録。履歴を含めて派生を持ち寄る場合はWorkspaceを使用する。
+提出用DocumentDataは現在の値と添付だけを含み、`history`を出力しない。旧版の履歴付きDocumentDataも現在値を取り込める。Definition／RenderDefinitionの`history`は`{currentBranch, branches, nodes}`で、各nodesのstateは当該種類の文書だけを保存する。Definition/Render Definitionの共有にDocument Dataや添付を含めない。独立ファイルの読込は現在のWorkspaceへ新しい変更状態として記録。
+
+ブラウザ保存では、現在値と履歴で重複する添付を一度だけ格納する。全体ファイルも重複添付で80 MiBに達する場合は `{kind:"WorkspaceArchive",formatVersion:1,contents:[...],workspace:{...}}` を使う。contentsは添付のdata URL配列。workspaceの現在値および各履歴のdata.values内では、文字列のcontentにある `~0` などが配列の添字を表し、元々 `~` で始まる文字列は `~~` で始める。外部ファイルの読込は全体で80 MiBまで。参照した添付を戻す際は現在値・各履歴の入力データそれぞれに80 MiBの上限を適用する。旧版で作成したブラウザ保存には外部ファイルの80 MiB制限を適用しない。履歴を含めて派生を持ち寄る場合はWorkspaceを使用する。
 
 ### 空の新規書類
 

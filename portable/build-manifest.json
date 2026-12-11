@@ -1,6 +1,6 @@
 {
-  "sha256": "24cde516e595e9955d26de6bb4cc7001eeb08c71a98b00a4de55c23a48695113",
-  "bytes": 441661,
+  "sha256": "07a1500cb0d731b8e63ccc7ee2b8c87104022f9e6a5cb5a8abaff3ffe1eda58e",
+  "bytes": 445082,
   "runtimeFiles": [
     "docbench.html",
     "../vendor/jszip.min.js",
@@ -30,5 +30,5 @@
   ],
   "payloadEncoding": "gzip+base64",
   "sourceEncoding": "ASCII",
-  "programSha256": "486588767eaed5a80e4fb1a903a71f317c2ea62d4a75226332e82109aef62825"
+  "programSha256": "429c9a7f9447040cd92a226f64dd38747e408c84b428f2dd9bc192120ebf1824"
 }
