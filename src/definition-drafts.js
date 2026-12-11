@@ -48,7 +48,7 @@ function createDefinitionDrafts(){
  // ancestors cannot be recovered safely; retain the draft, discard only history.
  function selectDocument(id){if(documentId===id)return;documentId=id;active=null;published=null;sessions={};try{const saved=JSON.parse(localStorage.getItem(prefix+id)||'null');if([1,2].includes(saved?.version)&&saved.sessions&&typeof saved.sessions==='object'){sessions=saved.sessions;if(saved.version===1)for(const session of Object.values(sessions)){session.undo=[];session.redo=[];}}}catch{failed=true;}}
  function capture(value){if(!active)return;const session=sessions[active];session.value=copy(value);persist();}
- function enter(key,current){selectDocument(current.definition.id);published=copy(current);active=key;if(!key)return current;let session=sessions[key];if(!session||session.base?.definition?.id!==documentId||session.value?.definition?.id!==documentId){session=sessions[key]={base:copy(published),value:copy(published),undo:[],redo:[]};}
+ function enter(key,current){selectDocument(current.caseName?current.definition.id+':'+current.id:current.definition.id);published=copy(current);active=key;if(!key)return current;let session=sessions[key];if(!session||session.base?.definition?.id!==current.definition.id||session.value?.definition?.id!==current.definition.id){session=sessions[key]={base:copy(published),value:copy(published),undo:[],redo:[]};}
   const next=mergeDefinitionDraft(session.base,session.value,published);session.conflicts=next.conflicts;if(!next.conflicts.length){session.base=copy(published);session.value=next.value;}return copy(session.value);
  }
  // Each history value keeps its own merge ancestor. Advancing the live draft's

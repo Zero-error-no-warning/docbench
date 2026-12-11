@@ -3,7 +3,7 @@
 'use strict';const D=root.DocBench;
 function mountWordFieldDock(cfg){
  const body=cfg.body,select=body.querySelector('#canvas-insert-field'),insert=body.querySelector('#canvas-insert');let chosen=false,wasValue=select.value;
- body.classList.add('word-field-dock');const picker=D.mountFieldPicker(select,{inline:true,wordChoices:true,searchId:'word-field-search',label:'要件で定義した項目',definition:cfg.definition,scopes:()=>cfg.controller()?.controlScopes?.()||[],onOpen:()=>cfg.controller()?.holdSelection?.()});
+ body.classList.add('word-field-dock');const picker=D.mountFieldPicker(select,{create:cfg.create,inline:true,wordChoices:true,searchId:'word-field-search',label:'要件で定義した項目',definition:cfg.definition,scopes:()=>cfg.controller()?.controlScopes?.()||[],onOpen:()=>cfg.controller()?.holdSelection?.()});
  const trigger=picker.button;
  select.addEventListener('change',()=>{chosen=!!select.value;wasValue=select.value;sync();});
  const command=insert.onclick;insert.onclick=event=>{if(!chosen||!select.value)return;command?.call(insert,event);chosen=false;sync();};

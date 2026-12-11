@@ -336,3 +336,7 @@ input[type=checkbox]{accent-color:var(--accent)}
 /* Direct field insertion is a searchable dock{position:relative;top:auto}
 @media(max-width:1100px) and (min-width:851px){.app-shell #app>.task-focused{grid-template-rows:minmax(0,1fr)}.app-shell #app>.task-focused>.flow-settings{margin-top:var(--header-height);grid-row:1}}
 @media(max-width:850px){.app-shell #app>.task-focused>.flow-source,.app-shell #app>.task-focused>.flow-settings{height:calc(100dvh - var(--header-height));min-height:450px}.app-shell .task-focused .flow-settings>.panel-body,.app-shell .task-focused .selection-context{padding:16px 20px}.app-shell .task-focused .tree-type{font-size:11px;max-width:100px}.input-section-navigation{top:-14px}}
+
+#case-list { display:grid; gap:.5rem; }
+.case-choice { text-align:start; }
+output[data-calculated] { display:inline-block; min-height:1.5em; font-variant-numeric:tabular-nums; }

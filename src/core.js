@@ -257,7 +257,16 @@ function conditionValueValid(f,c){
  if(numberTypes.includes(f.type))return typeof v==='number'&&Number.isFinite(v)&&(f.type!=='Integer'||Number.isInteger(v));
  return typeof v==='string'&&(f.type!=='Enum'||f.options?.includes(v));
 }
-function inputState(def,values){
+function schemaEntries(def){
+ const entries=allFields(def),synthetic=[];
+ for(const {field,path} of entries){
+  if(field.type==='Array'&&!arrayItemField(field)&&!field.itemVariants&&field.itemType!=='Object')
+   synthetic.push({field:collectionFields(field)[0],path:path+'.value'});
+ }
+ return entries.concat(synthetic);
+}
+function inputState(def,values,alreadyCalculated=false){
+ if(def.calculations&&!alreadyCalculated)values=root.DocBench.calculatedValues(def,values);
  const fields=new Map(allFields(def).map(x=>[x.path,x.field])),cache=new Map(),visiting=new Set(),runtime=root.DocBench.ruleRuntime?.(def,values,path=>visible(path));
  const rowContainers=[...fields].filter(([,f])=>['Array','Table'].includes(f.type)).map(([path])=>path);
  const rowScoped=new Map(),localRuntimes=new Map();
@@ -315,7 +324,7 @@ function inputState(def,values){
   }return result;
  }
  function schema(fs,prefix){return (fs||[]).filter(f=>visible(prefix?prefix+'.'+f.key:f.key)).map(f=>({...clone(f),...(f.fields?{fields:schema(f.fields,prefix?prefix+'.'+f.key:f.key)}:{})}));}
- let projected;return {visible,matches,required,signature,values:()=>projected??(projected=project(def.fields,values,'')),definition:()=>({...def,fields:schema(def.fields,'')})};
+ let projected;return {raw:values,visible,matches,required,signature,values:()=>projected??(projected=project(def.fields,values,'')),definition:()=>({...def,fields:schema(def.fields,'')})};
 }
 function conditionDependencyErrors(def){
  const errors=[],nodes=new Map(allFields(def).map(x=>[x.path,x.field])),active=new Set(),done=new Set();
@@ -424,9 +433,10 @@ function validateDefinition(def,render,{validateTypes=true}={}) {
   for(const f of def.fields||[])if(![...used].some(p=>p===f.key||p?.startsWith(f.key+'.')))warnings.push({path:f.key,message:'出力で使われていない項目'});
  }
 
+ if(def.calculations!==undefined)errors.push(...root.DocBench.calculationErrors(def));
  return {errors,warnings};
 }
-function validateData(def,values){const errors=[],globalIds=new Set(),input=inputState(def,values);const err=(p,m)=>errors.push({path:p,message:m});
+function validateData(def,values){const errors=[],globalIds=new Set(),input=inputState(def,values);values=input.raw;const err=(p,m)=>errors.push({path:p,message:m});
  function check(fs,obj,path,dataPath=path){if(!obj||typeof obj!=='object'||Array.isArray(obj)){err(path,'Object型の値が必要です');return;}
  for(const f of fs||[]){const p=path?path+'.'+f.key:f.key;const dp=dataPath?dataPath+'.'+f.key:f.key;if(!input.visible(dp))continue;const v=obj[f.key],required=input.required(f);
  const empty=f.type==='Union'&&v&&typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length||v===null||v===undefined||v===''||Array.isArray(v)&&v.length===0||f.type==='RichText'&&typeof v==='string'&&!v.replace(/<[^>]*>/g,'').replace(/&nbsp;/g,' ').trim();
@@ -526,13 +536,34 @@ function unpackWorkspace(archive, fromStore) {
   return original;
  });
 }
+function formTemplate(ws){
+ const pick=(object,keys)=>Object.fromEntries(keys.filter(key=>Object.hasOwn(object,key)).map(key=>[key,clone(object[key])]));
+ return {kind:'FormTemplate',formatVersion:1,
+  definition:pick(ws.definition,['kind','formatVersion','id','title','description','fields','typeDefinitions','ruleGraph','calculations']),
+  render:pick(ws.render,['kind','formatVersion','id','definitionId','title','defaultDocumentId','documents'])};
+}
+function validateTemplate(template){
+ const {definition,render}=template;
+ if(definition?.kind!=='Definition'||!definition.id||render?.kind!=='RenderDefinition'||render.definitionId!==definition.id||!render.documents?.length)throw Error('様式の要件定義と出力書類を確認してください。');
+ const issues=validateDefinition(definition,render).errors;
+ if(issues.length)throw Error(issues.slice(0,4).map(x=>x.path+' '+x.message).join('／'));
+}
+function startCase(template,caseName,actor){
+ validateTemplate(template);
+ if(!caseName.trim())throw Error('案件名を入力してください。');
+ const {definition,render}=formTemplate(template);
+ const ws={kind:'Workspace',formatVersion:1,id:uid(),caseName:caseName.trim(),actor,currentBranch:'main',branches:{main:null},history:[],definition,render,
+  data:{kind:'DocumentData',formatVersion:1,id:uid(),definitionId:definition.id,values:Object.fromEntries(definition.fields.map(f=>[f.key,defaultValue(f,actor)]))}};
+ snapshot(ws,'この様式から入力を開始');return ws;
+}
 function envelope(ws,kind){
+ if(kind==='FormTemplate'){const template=formTemplate(ws);validateTemplate(template);return template;}
  if(kind==='TypeLibrary')return root.DocBench.exportTypeLibrary(ws.definition);
  if(kind==='Workspace')return clone(packWorkspace(ws,true));
  if(kind==='DocumentData') {
   // Select the public current-state fields, including for legacy imports with embedded history.
   const {kind,formatVersion,id,definitionId,values,modifiedAt,modifiedBy}=ws.data;
-  return clone({kind,formatVersion,id,definitionId,values,modifiedAt,modifiedBy});
+  return clone({kind,formatVersion,id,definitionId,values:ws.definition.calculations?root.DocBench.calculatedValues(ws.definition,values):values,modifiedAt,modifiedBy});
  }
  const key=kind==='Definition'?'definition':'render';
  return {...clone(ws[key]),history:{currentBranch:ws.currentBranch,branches:clone(ws.branches),nodes:ws.history.map(n=>({...clone(n),state:clone(n.state[key])}))}};
@@ -548,8 +579,9 @@ function assertImport(v,{fromStore=false}={}){
  if (!fromStore && JSON.stringify(v)?.length > jsonLimit) throw Error('読み込み上限は80MBです');
  checkKeys(v);
  if(v?.kind==='WorkspaceArchive')v=unpackWorkspace(v,fromStore);
- if(!v || v.formatVersion!==1 || !['Workspace','Definition','RenderDefinition','DocumentData','TypeLibrary'].includes(v.kind))throw Error('DocBench形式v1のJSONを選んでください');
+ if(!v || v.formatVersion!==1 || !['Workspace','Definition','RenderDefinition','DocumentData','TypeLibrary','FormTemplate'].includes(v.kind))throw Error('DocBench形式v1のJSONを選んでください');
+ if(v.kind==='FormTemplate'){validateTemplate(v);return formTemplate(v);}
  if(v.kind==='Workspace'){if(!v.definition||!v.render||!v.data||!Array.isArray(v.history)||!v.branches||!Object.hasOwn(v.branches,v.currentBranch))throw Error('Workspaceの必須構造がありません');const ids=new Set(v.history.map(n=>n.id));if(ids.size!==v.history.length||v.history.some(n=>!n.state||!Array.isArray(n.parents)||n.parents.some(p=>!ids.has(p)))||Object.values(v.branches).some(id=>!ids.has(id)))throw Error('履歴IDまたは親状態の参照が不正です');const active=new Set(),done=new Set(),map=new Map(v.history.map(n=>[n.id,n]));function walk(id){if(active.has(id))throw Error('履歴の循環参照を検出');if(done.has(id))return;active.add(id);for(const p of map.get(id).parents)walk(p);active.delete(id);done.add(id);}ids.forEach(walk);}normalizeOutputModels(v);return root.DocBench.normalizeTypeModels?root.DocBench.normalizeTypeModels(v):v;}
-root.DocBench={arrayItemField,arrayVariant,collectionVariantField,rowFields,collectionFields,editorChildren,fixedIntegerDigits,inputLabel,parseNumberInput,numberInputError,yearInputExample,types,clone,equal,uid,now,esc,safeKey,field,defaultValue,newRow,renderDocument,outputDocuments,outputDesigns,createOutputDocument,duplicateOutputDocument,normalizeRender,normalizeOutputModels,createWorkspace,sample,state,snapshot,checkout,ancestor,merge,diff,get,fieldAt,allFields,conditionTypes,schemaPath,conditionFields,conditionDependencyErrors,inputState,validateDefinition,validateData,packWorkspace,envelope,assertImport};
+root.DocBench={schemaEntries,startCase,arrayItemField,arrayVariant,collectionVariantField,rowFields,collectionFields,editorChildren,fixedIntegerDigits,inputLabel,parseNumberInput,numberInputError,yearInputExample,types,clone,equal,uid,now,esc,safeKey,field,defaultValue,newRow,renderDocument,outputDocuments,outputDesigns,createOutputDocument,duplicateOutputDocument,normalizeRender,normalizeOutputModels,createWorkspace,sample,state,snapshot,checkout,ancestor,merge,diff,get,fieldAt,allFields,conditionTypes,schemaPath,conditionFields,conditionDependencyErrors,inputState,validateDefinition,validateData,packWorkspace,envelope,assertImport};
 if(typeof module!=='undefined')module.exports=root.DocBench;
 })(typeof globalThis!=='undefined'?globalThis:this);
