@@ -33,7 +33,8 @@ module.exports=async function({page,root,url}){
     for(const k of keys)await org('fields').locator('input[value="'+ids[k]+'"]').check();
     await org('move').click();
    }
-   await open.click();await edit('改名','タブ','申請内容');await edit('追加','グループ','申請者');await move(['requester']);
+   await open.click();await edit('改名','タブ','申請内容');await edit('追加','グループ','申請者');
+   await org('fields').getByRole('checkbox',{name:/氏名（requester）/}).check();assert.equal(await org('fields').getByRole('checkbox',{name:/氏名（other）/}).isChecked(),false);await org('move').click();
    await edit('追加','グループ','振込先');await move(['bank','account']);
    await edit('追加','タブ','明細');await move(['lines','other']);
    await edit('追加','タブ','緊急時');await move(['reason']);

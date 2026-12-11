@@ -13,6 +13,8 @@ function fillSelect(select,values,selected,empty){
 function openFormOrganizer(host,def,apply,close){
  const layout={mode:def.formLayout?.mode||'tabs',tabs:D.formSections(def).map(s=>({name:s.name,groups:[...s.groups.keys()].filter(Boolean)}))};
  const locations=new Map(def.fields.map(f=>[f.id,D.formLocation(f)])),checked=new Set();
+ const names=new Map();
+ for(const f of def.fields){const name=normalize(f.label);names.set(name,(names.get(name)||0)+1);}
  host.innerHTML=`<div class="form-organizer">
  <label>入力画面の表示<select data-org="mode"><option value="tabs">タブを切り替えて入力</option><option value="sections">1画面にすべて表示</option></select></label>
  <fieldset class="org-destination"><legend>移動先</legend>
@@ -78,7 +80,8 @@ function openFormOrganizer(host,def,apply,close){
    if(!matches([f.label,f.key,place].join(' '),filter.value))continue;
    shown.push(f);const row=element('label'),box=element('input');box.type='checkbox';box.value=f.id;box.checked=checked.has(f.id);
    box.onchange=()=>{if(box.checked)checked.add(f.id);else checked.delete(f.id);selection();};
-   row.append(box,element('span',f.label),element('small',place));list.append(row);
+   const label=names.get(normalize(f.label))>1?f.label+'（'+f.key+'）':f.label;
+   row.append(box,element('span',label),element('small',place));list.append(row);
   }
   if(!shown.length)list.append(element('p','該当する項目がありません。'));
   selection();
