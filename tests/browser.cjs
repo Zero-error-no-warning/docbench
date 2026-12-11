@@ -85,6 +85,7 @@ const server=http.createServer((req,res)=>{const pathname=decodeURIComponent(new
  await require('./compound-inputs-browser.cjs')({page,out,url,root});
  await require('./workspace-actions-browser.cjs')({page,out,url,root});
  await require('./form-reuse-browser.cjs')({page,out,url,root});
+ await require('./input-form-layout-browser.cjs')({page,out,url,root});
  await require('./tree-enum-browser.cjs')({page,out,url,root});
  await require('./native-array-types-browser.cjs')({page,out,url,root});
  await require('./array-variants-browser.cjs')({page,out,url,root});

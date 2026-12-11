@@ -25,7 +25,14 @@ function mountInputReview(host,bar){
  mountInputErrors(host);
 }
 function mountInputErrors(host){
- const issues=host.querySelector('#input-issues');if(!issues)return;for(const item of issues.querySelectorAll('li')){if(item.querySelector('button'))continue;const text=item.textContent,colon=text.indexOf(':'),path=colon>=0?text.slice(0,colon).replace(/\[(\d+)\]/g,(_,n)=>'.'+(Number(n)-1)):'',control=[...host.querySelectorAll('[data-input]')].find(el=>el.dataset.input===path||el.dataset.input?.endsWith('.'+path));if(!control)continue;const button=document.createElement('button');button.type='button';button.textContent=text;button.onclick=()=>{control.scrollIntoView({block:'center',behavior:'instant'});control.focus({preventScroll:true});};item.replaceChildren(button);}
+ const issues=host.querySelector('#input-issues'),route=host.querySelector('[data-form-tools]')?.formRoute;
+ if(!issues||!route)return;
+ for(const item of issues.querySelectorAll('[data-issue-path]')){
+  const path=item.dataset.issuePath.replace(/\[(\d+)\]/g,(_,n)=>'.'+(Number(n)-1));
+  if(!route.has(path))continue;
+  const button=document.createElement('button');button.type='button';button.textContent=route.trail(path)+'：'+item.dataset.issueMessage;
+  button.onclick=()=>route.go(path);item.replaceChildren(button);
+ }
 }
 function ruleExplanation(ws){
  const graph=D.ruleGraph(ws.definition),nodes=new Map(graph.nodes.map(n=>[n.id,n]));

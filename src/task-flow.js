@@ -49,9 +49,9 @@ function mountTaskFlow(host,screen,definition,cfg){
 }
 function mountInputSections(host){
  const pane=host.querySelector('.form-grid > .panel:first-child > .panel-body');if(!pane)return;
- const sections=[...pane.querySelectorAll('.form-section')],labels=sections.map((s,i)=>s.querySelector('h3')?.textContent||'項目 '+(i+1));let nav=pane.querySelector(':scope > .input-section-navigation');
+ const sections=[...pane.querySelectorAll('.form-section')],labels=sections.map((s,i)=>s.querySelector('h3')?.textContent||'項目 '+(i+1));const toolbar=pane.querySelector('[data-form-tools]')||pane;let nav=toolbar.querySelector(':scope > .input-section-navigation');
  if(sections.length<2){nav?.remove();return;}
- if(!nav){nav=document.createElement('nav');nav.className='input-section-navigation';nav.setAttribute('aria-label','入力箇所へ移動');nav.innerHTML='<label>入力箇所へ移動<select><option value="">セクションを選ぶ</option></select></label>';pane.prepend(nav);const select=nav.querySelector('select');select.onchange=()=>{const current=[...pane.querySelectorAll('.form-section')],section=current[Number(select.value)];if(select.value!==''&&section){const a=section.getBoundingClientRect(),b=pane.getBoundingClientRect();pane.scrollTop+=a.top-b.top-nav.offsetHeight-12;}};}
+ if(!nav){nav=document.createElement('nav');nav.className='input-section-navigation';nav.setAttribute('aria-label','入力箇所へ移動');nav.innerHTML='<label>入力箇所へ移動<select><option value="">セクションを選ぶ</option></select></label>';toolbar.append(nav);const select=nav.querySelector('select');select.onchange=()=>{const current=[...pane.querySelectorAll('.form-section')],section=current[Number(select.value)];if(select.value!==''&&section){const a=section.getBoundingClientRect(),b=pane.getBoundingClientRect();pane.scrollTop+=a.top-b.top-(toolbar===pane?nav:toolbar).offsetHeight-12;}};}
  const select=nav.querySelector('select'),signature=JSON.stringify(labels);if(select.dataset.sections!==signature){const previous=select.value!==''?select.selectedOptions[0]?.textContent:null;select.innerHTML='<option value="">セクションを選ぶ</option>'+labels.map((name,i)=>'<option value="'+i+'">'+D.esc(name)+'</option>').join('');select.value=previous&&labels.includes(previous)?String(labels.indexOf(previous)):'';select.dataset.sections=signature;}
 }
 Object.assign(D,{mountTaskFlow,setTaskPane,revealTaskInspector,mountInputSections});
