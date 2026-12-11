@@ -433,6 +433,7 @@ function validateDefinition(def,render,{validateTypes=true}={}) {
   for(const f of def.fields||[])if(![...used].some(p=>p===f.key||p?.startsWith(f.key+'.')))warnings.push({path:f.key,message:'出力で使われていない項目'});
  }
 
+ if(def.formLayout!==undefined)errors.push(...root.DocBench.formLayoutErrors(def.formLayout));
  if(def.calculations!==undefined)errors.push(...root.DocBench.calculationErrors(def));
  return {errors,warnings};
 }
@@ -539,7 +540,7 @@ function unpackWorkspace(archive, fromStore) {
 function formTemplate(ws){
  const pick=(object,keys)=>Object.fromEntries(keys.filter(key=>Object.hasOwn(object,key)).map(key=>[key,clone(object[key])]));
  return {kind:'FormTemplate',formatVersion:1,
-  definition:pick(ws.definition,['kind','formatVersion','id','title','description','fields','typeDefinitions','ruleGraph','calculations']),
+  definition:pick(ws.definition,['kind','formatVersion','id','title','description','fields','typeDefinitions','ruleGraph','calculations','formLayout']),
   render:pick(ws.render,['kind','formatVersion','id','definitionId','title','defaultDocumentId','documents'])};
 }
 function validateTemplate(template){

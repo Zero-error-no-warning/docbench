@@ -222,3 +222,31 @@ body.workflow-screen .definition-workbench .editor-name-type :is(input,select){d
 .editor-name-type .type-search-open{align-self:end;display:grid;place-items:center;padding-inline:5px}
 .editor-variant-add>.type-picker-control{flex:1 1 190px}
 .editor-variant-add .type-picker-control>.type-search-open{margin-bottom:4px}
+
+.form-organizer { display:grid; gap:.7rem; }
+.form-organizer label, .form-organizer p { margin:0; }
+.org-destination { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; min-width:0; }
+.org-destination details { grid-column:1/-1; }
+.org-edit-row { display:flex; flex-wrap:wrap; gap:.3rem; align-items:center; margin-top:.45rem; }
+.org-edit-row input { flex:1 1 10rem; width:auto; min-width:0; margin:0; }
+.org-edit-row button { padding:.25rem .5rem; }
+.org-fields { max-height:30vh; overflow:auto; border-block:1px solid var(--line); }
+.org-fields label { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr); gap:.55rem; align-items:center; padding:.4rem .2rem; font-weight:normal; cursor:pointer; overflow-wrap:anywhere; }
+.org-fields small { color:var(--muted); }
+.org-fields input { width:auto; margin:0; }
+.form-tabs { display:flex; gap:.3rem; overflow-x:auto; padding:2px 2px .35rem; }
+.form-tabs button { flex:0 0 auto; border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; }
+.form-tabs button[aria-selected=true] { color:var(--accent); border-bottom-color:currentColor; font-weight:700; }
+[data-form-tools] { min-width:0; margin-bottom:.55rem; }
+.form-search input { margin:0; }
+.form-search-results { border:1px solid var(--line); border-radius:4px; padding:.4rem; }
+.form-search-results p { font-size:.85em; color:var(--muted); margin:.15rem; }
+.form-search-list { max-height:13rem; overflow:auto; }
+.form-search-list button { display:block; width:100%; text-align:start; border:0; background:transparent; }
+.form-search-list button:hover, .form-search-list button:focus-visible { background:var(--soft); }
+.form-input-group + .form-input-group { margin-top:1.4rem; }
+[data-form-panel][hidden], .form-tabs[hidden], .form-search-results[hidden],
+[data-form-panel][role=tabpanel] > .section-heading { display:none; }
+[data-form-tools] { position:sticky; top:0; z-index:3; background:var(--bg); padding-block:.3rem; }
+[data-form-tools] .form-search { margin:0; }
+[data-form-tools] .input-section-navigation { position:static; padding:.25rem 0; margin:0; }
