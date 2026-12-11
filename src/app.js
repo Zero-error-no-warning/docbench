@@ -422,7 +422,7 @@ function wordInsertFields(){
 function syncWordInsertion(){
  const select=$('#canvas-insert-field');if(!select||activeDocument().outputFormat!=='docx')return;
  const choices=wordInsertFields(),signature=JSON.stringify(choices);
- if(select.dataset.choices!==signature){const previous=select.value;select.innerHTML=options(choices,choices.some(x=>x.value===previous)?previous:'','入力項目を検索');select.dataset.choices=signature;}
+ if(select.dataset.choices!==signature){const previous=select.value;select.innerHTML=options(choices,previous);select.value=previous;select.dataset.choices=signature;}
  select._fieldPicker?.refresh();
  const part=$('#word-field-part');
  const example=$('#word-binding-example'),jump=$('#word-binding-definition');
