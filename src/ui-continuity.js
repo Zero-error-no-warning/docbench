@@ -49,16 +49,20 @@ function createInteractionContinuity(host){
  document.addEventListener('pointerdown',event=>{pointer=true;nativePicker=event.target.matches('select,input[type=color],input[type=date],input[type=datetime-local],input[type=file]')?event.target:null;},true);for(const name of ['pointerup','pointercancel'])document.addEventListener(name,()=>{pointer=false;soon();},true);
  window.addEventListener('blur',()=>{pointer=false;tabbing=false;editingKeys.clear();soon();});
  document.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.composedPath().some(el=>el instanceof Element&&el.matches('input,textarea,select,[contenteditable=true]')))editingKeys.add(event.code||event.key);if(event.key==='Tab'){pointer=false;nativePicker=null;tabbing=true;setTimeout(()=>{tabbing=false;soon();},0);}},true);
- document.addEventListener('keyup',event=>{if(editingKeys.delete(event.code||event.key))soon();if(['Escape','Enter'].includes(event.key)){nativePicker=null;pointer=false;soon();}},true);
+ document.addEventListener('keyup',event=>{if(event.key==='Tab'){tabbing=false;flush();}if(editingKeys.delete(event.code||event.key))soon();if(['Escape','Enter'].includes(event.key)){nativePicker=null;pointer=false;soon();}},true);
  document.addEventListener('compositionstart',()=>{composing=true;},true);document.addEventListener('compositionend',()=>{composing=false;soon();},true);
  document.addEventListener('close',soon,true);document.addEventListener('cancel',()=>{nativePicker=null;pointer=false;soon();},true);
  document.addEventListener('input',event=>{const el=event.target;if(host.contains(el)&&el.matches('input,textarea,select,[contenteditable=true]')&&!el.closest('.ProseMirror,.jss_container'))drafts.set(el,{value:el.value,checked:['checkbox','radio'].includes(el.type)?el.checked:undefined,html:el.isContentEditable?el.innerHTML:undefined});},true);
  document.addEventListener('change',event=>{drafts.delete(event.target);if(nativePicker===event.target){nativePicker=null;pointer=false;soon();}},true);document.addEventListener('blur',event=>{drafts.delete(event.target);if(nativePicker===event.target){nativePicker=null;soon();}},true);
  function bindRowAction(button,job){
   button.onmousedown=event=>{const el=document.activeElement;if(event.button===0&&host.contains(el)&&el.matches('input:not([type=file]),textarea,select,[contenteditable=true]'))event.preventDefault();};
-  button.onclick=()=>{rowAction=true;try{const el=document.activeElement;if(drafts.has(el)&&el.matches('input:not([type=file]),textarea,select,[contenteditable=true]'))el.dispatchEvent(new Event('change',{bubbles:true}));job();}finally{rowAction=false;soon();}};
+  button.onclick=()=>{rowAction=true;try{const el=document.activeElement;if(drafts.has(el)&&el.matches('input:not([type=file]),textarea,select,[contenteditable=true]'))el.dispatchEvent(new Event('change',{bubbles:true}));job();}finally{rowAction=false;flush();}};
  }
- return {capture,restore,captureFocus,restoreFocus,bindRowAction,resetDrafts(){drafts=new WeakMap();},defer(key,job){if(blocked()){pending.set(key,job);return true;}pending.delete(key);return false;}};
+ function commitInput(){
+  const el=document.activeElement;
+  if(!composing&&drafts.has(el)&&el.matches('input:not([type=file]),textarea,[contenteditable=true]'))el.dispatchEvent(new Event('change',{bubbles:true}));
+ }
+ return {commitInput,capture,restore,captureFocus,restoreFocus,bindRowAction,resetDrafts(){drafts=new WeakMap();},defer(key,job){if(blocked()){pending.set(key,job);return true;}pending.delete(key);return false;}};
 }
 Object.assign(D,{createInteractionContinuity});
 })(globalThis);

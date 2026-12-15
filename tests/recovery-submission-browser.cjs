@@ -127,7 +127,7 @@ module.exports = async function checkRecoveryAndSubmission({page: runner, url}) 
  try {
   await start(damaged,url);
   const {raw,replacement}=await damaged.evaluate(async ()=>{
-   const replacement=DocBenchApp.getWorkspace(),raw={kind:'Workspace',formatVersion:42,marker:'元の案件'};
+   const replacement=DocBench.sample(),raw={kind:'Workspace',formatVersion:42,marker:'元の案件'};
    replacement.data.values.projectName='手元の全体ファイル';
    await new Promise((resolve,reject)=>{
     const request=indexedDB.open('docbench-workspace-v1',1);
@@ -152,7 +152,7 @@ module.exports = async function checkRecoveryAndSubmission({page: runner, url}) 
   await start(fallback,url);
   const raw='{"broken":';
   await fallback.evaluate(raw=>{
-   const backup=DocBenchApp.getWorkspace();backup.data.values.projectName='退避済み案件';
+   const backup=DocBench.sample();backup.data.values.projectName='退避済み案件';
    localStorage.setItem('docbench:backup',JSON.stringify(backup));
    localStorage.setItem('docbench:current',raw);
   },raw);

@@ -81,7 +81,9 @@ async function run({page,url,root},portable){
   for(const s of ['過去の氏名','今回の氏名','個人の領収書','履歴内のメモ','base64,'])assert(!template.includes(s));
   await user.goto(startURL);await user.waitForFunction(()=>window.DocBenchApp);
   async function create(name){
-   await user.locator('#files-open').click();await user.locator('#file-load').setInputFiles({name:'精算.template.json',mimeType:'application/json',buffer:bytes});
+   const home=await user.locator('#start').isVisible();
+   if(!home)await user.locator('#files-open').click();
+   await user.locator(home?'#start-upload':'#file-load').setInputFiles({name:'精算.template.json',mimeType:'application/json',buffer:bytes});
    await user.locator('#case-name').fill(name);await user.locator('#case-start').click();await user.locator('#modal').waitFor({state:'hidden'});
   }
   await create('11月精算');

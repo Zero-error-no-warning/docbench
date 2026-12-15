@@ -1,28 +1,22 @@
-/* Word's complete workspace: header (44), editor bar (40), canvas, status (28). */
-body.app-shell.word-authoring{--header-height:44px;--word-panel-width:340px}
-body.word-authoring>.topbar{display:none!important}
-body.word-authoring>.app-sidebar{margin-top:44px!important;top:0}
-body.word-authoring>#app{padding:0!important;overflow:hidden}
-body.word-authoring #app>.word-workbench{height:100%;display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:84px minmax(0,1fr) 28px;align-items:stretch;gap:0;border:0;border-radius:0;overflow:hidden}
-body.word-authoring .output-controls{grid-column:1!important;grid-row:1;margin:0!important;height:84px;padding:44px 0 0!important;border:0!important;overflow:visible!important;z-index:4;background:#fff}
-body.word-authoring .output-controls>.output-guide{display:none}
-body.word-authoring .word-document-bar{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;align-items:center;gap:8px;height:44px;padding:5px 12px;background:#fff;border-bottom:1px solid var(--line);min-width:0;flex-wrap:nowrap}
-body.word-authoring .word-document-bar>#sidebar-toggle{flex:none;width:32px;min-height:32px;padding:4px}
-body.word-authoring .word-document-selector{display:flex;align-items:center;gap:8px;flex:1;min-width:80px;max-width:350px;margin:0;font-size:0}
-body.word-authoring .word-document-selector select{font-size:14px;font-weight:600;width:100%;min-width:0;min-height:32px;height:32px;margin:0;padding:4px 8px;border:1px solid transparent;background:#f4f6fa}
-body.word-authoring .word-document-bar>.save-status{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;font-size:12px}
+/* Word occupies the same workspace as every other editor. */
+body.word-authoring{--word-panel-width:340px}
+body.word-authoring #app>.word-workbench{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:40px minmax(0,1fr) 28px;align-items:stretch;gap:0;border:0;overflow:hidden}
+body.word-authoring .output-controls{height:100%;border:0;grid-column:1;grid-row:1;min-width:0;overflow:visible;z-index:4}
+body.word-authoring .word-document-bar{display:flex;align-items:center;gap:6px;height:40px;padding:3px 10px;background:#fff;border-bottom:1px solid var(--line);min-width:0}
+body.word-authoring .word-document-selector{display:flex;align-items:center;flex:1;min-width:110px;max-width:240px;margin:0;font-size:0}
+body.word-authoring .word-document-selector select{font-size:13px;width:100%;min-width:0;height:30px;margin:0;padding:3px 6px}
 body.word-authoring .word-document-bar>button{min-height:32px;height:32px;padding:5px 10px;font-size:13px;white-space:nowrap;flex:none}
 body.word-authoring .word-view-switch{display:flex;flex:none;margin-left:auto;background:#eff3fa;border-radius:5px;padding:2px}
 body.word-authoring .word-view-switch button{padding:4px 9px;height:30px;min-height:30px;border:0;background:transparent;font-size:12px;white-space:nowrap}
 body.word-authoring .word-view-switch [aria-pressed=true]{background:#fff;color:var(--accent);box-shadow:0 1px 3px #20345620}
-body.word-authoring .word-file-menu{position:relative;flex:none;margin:0;padding:0}
-body.word-authoring .word-file-menu>summary{font-size:13px;padding:5px 8px;cursor:pointer}
-body.word-authoring .word-file-actions{position:fixed;top:44px;left:46px;background:#fff;padding:10px;border:1px solid var(--line);border-radius:7px;box-shadow:0 6px 24px #20345625;width:280px;max-width:calc(100vw - 80px);max-height:75dvh;overflow:auto;z-index:20}
+body.word-authoring .word-file-menu{height:32px;position:relative;flex:none;margin:0;padding:0}
+body.word-authoring .word-file-menu>summary{margin:0;line-height:22px;font-size:13px;padding:5px 8px;cursor:pointer}
+body.word-authoring .word-file-actions{position:fixed;top:84px;left:min(var(--sidebar-width),10vw);background:#fff;padding:10px;border:1px solid var(--line);border-radius:7px;box-shadow:0 6px 24px #20345625;width:280px;max-width:calc(100vw - 80px);max-height:75dvh;overflow:auto;z-index:20}
 body.word-authoring .word-file-menu:not([open])>.word-file-actions{display:none}
 body.word-authoring .word-file-actions>button{display:block;width:100%;text-align:left;min-height:36px;font-size:13px}
 body.word-authoring .word-file-actions>label{font-size:13px;margin:12px 0 0}
 body.word-authoring .word-file-actions .format-choices{display:flex;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--line)}
-body.word-authoring .output-controls>.word-toolbar{height:40px;min-height:40px;display:flex;align-items:center;gap:12px;padding:3px 12px;margin:0;border:0;border-bottom:1px solid var(--line);overflow-x:auto;overflow-y:hidden;background:#f8f9fc;position:static!important;white-space:nowrap}
+body.word-authoring .word-document-bar>.word-toolbar{height:36px;min-height:0;min-width:0;display:flex;flex:0 1 auto;align-items:center;gap:8px;padding:0 6px;margin:0;border:0;border-left:1px solid var(--line);overflow:auto hidden;background:#fff;scrollbar-width:thin;white-space:nowrap}
 body.word-authoring .word-toolbar[hidden]{display:none!important}
 body.word-authoring .word-quick-tools{display:flex;align-items:center;gap:2px;flex:none}
 body.word-authoring .word-quick-tools button{height:30px;min-height:30px;padding:3px 8px;font-size:14px}
@@ -35,7 +29,7 @@ body.word-authoring .word-editor-tabs{display:flex;gap:2px;padding:0;margin:0;he
 body.word-authoring .word-editor-tabs button{min-height:32px;height:32px;padding:4px 9px;font-size:13px;border:0;border-radius:4px;white-space:nowrap;background:transparent}
 body.word-authoring .word-editor-tabs [aria-selected=true]{background:var(--soft);color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
 body.word-authoring .word-editor-tabs [hidden]{display:none!important}
-body.word-authoring .word-workbench>.output-stage{grid-column:1!important;grid-row:2;position:relative;top:0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden;border:0}
+body.word-authoring .word-workbench>.output-stage{height:100%;grid-column:1!important;grid-row:2;position:relative;top:0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden;border:0}
 body.word-authoring .word-workbench[data-word-tool-open=true]>.output-stage{grid-template-columns:minmax(0,1fr) var(--word-panel-width)}
 body.word-authoring .output-stage>.paper-frame{grid-column:1;min-width:0;min-height:0;padding:16px;background:#e8edf4;height:100%;overflow:hidden}
 body.word-authoring .output-stage .paper{height:100%;min-height:0;background:#e8edf4;box-shadow:none}
@@ -119,14 +113,14 @@ body.word-authoring .word-result-note[hidden]{display:none}
 .field-picker-inline .field-picker-choice[aria-current=true]{background:var(--soft);color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
 .field-picker-inline .field-picker-count{font-size:12px;color:var(--muted);margin:8px 0}
 .field-picker-inline [hidden]{display:none!important}
-@media(max-width:1100px){body.word-authoring .word-document-bar>.save-status{display:none}}
+
 @media(max-width:850px){
- body.word-authoring>.app-sidebar{margin-top:44px!important}
- body.word-authoring .word-document-bar{height:44px;padding:5px 8px;gap:4px;overflow-x:auto}
+ body.word-authoring .word-document-bar>.word-toolbar{flex:none}
+ body.word-authoring .word-document-bar{padding:3px 6px;gap:4px;overflow-x:auto}
  body.word-authoring .word-document-selector{min-width:110px;max-width:220px;flex:1}
  body.word-authoring .word-view-switch button{font-size:12px;padding-inline:6px}
  body.word-authoring .word-document-bar>button{font-size:12px;padding-inline:7px}
- body.word-authoring .output-controls>.word-toolbar{padding-inline:8px;gap:8px}
+ body.word-authoring .word-document-bar>.word-toolbar{padding-inline:8px;gap:8px}
  body.word-authoring .word-workbench[data-word-tool-open=true]>.output-stage{grid-template-columns:minmax(0,1fr)}
  body.word-authoring .word-workbench[data-word-tool-open=true]>.output-stage>.paper-frame{display:none}
  body.word-authoring .word-task-panel{grid-column:1;border-left:0}
@@ -137,3 +131,21 @@ body.word-authoring .word-result-note[hidden]{display:none}
 }
 
 body.word-authoring .paper[hidden]{display:none!important}
+
+/* Keep the task tabs accessible when the document picker needs the first row. */
+@media(max-width:1179px) {
+ body.word-authoring #app>.word-workbench {grid-template-rows:78px minmax(0,1fr) 28px}
+ body.word-authoring .word-document-bar {height:78px;display:flex;flex-wrap:wrap;gap:2px 4px;overflow:visible}
+ body.word-authoring .word-document-bar>.word-toolbar {order:9;width:100%;flex:0 0 100%;border:0;padding:0}
+ body.word-authoring .word-document-bar>.word-toolbar .word-editor-tabs {order:-1}
+ body.word-authoring .word-document-bar .word-document-selector {min-width:0}
+ body.word-authoring .word-document-bar:has(.word-toolbar[hidden]) {height:40px}
+ body.word-authoring #app>.word-workbench:has(.word-toolbar[hidden]) {grid-template-rows:40px minmax(0,1fr) 28px}
+}
+@media(max-width:620px) {
+ body.word-authoring .word-document-bar {padding-inline:4px}
+ body.word-authoring .word-document-bar .word-editor-tabs button {padding-inline:6px;font-size:12px}
+ body.word-authoring .word-document-bar .word-document-selector:has(select option:only-child) {display:none}
+ body.word-authoring .word-document-bar .word-file-menu>summary {padding-inline:4px}
+ body.word-authoring .output-stage>.paper-frame {padding:6px}
+}

@@ -1,7 +1,27 @@
 /* Shared workbench hierarchy. UI preferences never alter document data. */
 (function(root){
 'use strict';const D=root.DocBench,queries=new Map(),closedTypeFolders=new Map();
-const paths={search:'m21 21-4.3-4.3 M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0',menu:'M4 6h16M4 12h16M4 18h16',undo:'M9 5 4 10l5 5M4 10h9a7 7 0 0 1 7 7',redo:'m15 5 5 5-5 5M20 10h-9a7 7 0 0 0-7 7',settings:'M4 7h16M4 17h16M8 4v6M16 14v6',close:'m6 6 12 12M18 6 6 18'};
+const paths={
+ new:'M6 3h8l5 5v5M14 3v6h5M12 21H5V3h1 M17 14v8m-4-4h8',
+ fields:'M4 4h4v4H4zM4 10h4v4H4zM4 16h4v4H4zM12 6h8m-8 6h8m-8 6h8',
+ types:'M12 3 2 8l10 5 10-5-10-5zM2 12l10 5 10-5M2 16l10 5 10-5',
+ rules:'M3 3h7v6H3zM14 15h7v6h-7zM3 15h7v6H3zM6.5 9v6m0-3h11v3',
+ layout:'M3 4h18v16H3zM3 9h18m-12 0v11M13 13h4m-4 3h3',
+ form:'M5 3h14v7M5 3v18h5M8 7h8M8 11h4M12 18l7-7 2 2-7 7-3 1z',
+ help:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9 9a3 3 0 1 1 4.4 2.7c-1.1.5-1.4 1-1.4 2.3m0 3h.01',
+ history:'M3 11a9 9 0 1 1 1.6 6M3 5v6h6m3-4v6l4 2',
+ save:'M4 3h12l5 5v13H3V3zM8 3v6h8V3M7 21v-8h10v8',
+ edit:'M4 16 16 4q1.5-1.5 3 0l1 1q1.5 1.5 0 3L8 20l-5 1zM14 6l4 4',
+ folder:'M3 18V5h7l2 2h8v3M3 19l3-9h16l-3 9H3',
+ switch:'M4 8h16l-4-4M20 16H4l4 4',
+ code:'M7 6l-5 6 5 6M17 6l5 6-5 6M14 3l-4 18',
+ book:'M12 6Q9 3 2 5v14q7-2 10 1 3-3 10-1V5q-7-2-10 1v14',
+ check:'M4 12l5 5L20 6',
+ split:'M3 4h18v16H3zM12 4v16',
+ preview:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+ calculate:'M5 2h14v20H5zM8.5 6h7M9 11h.01m3 0h.01m3 0h.01M9 14h.01m3 0h.01m3 0v3M9 17h.01m3 0h.01',
+ next:'M5 12h14m-6-6 6 6-6 6',
+ search:'m21 21-4.3-4.3 M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0',menu:'M4 6h16M4 12h16M4 18h16',undo:'M9 5 4 10l5 5M4 10h9a7 7 0 0 1 7 7',redo:'m15 5 5 5-5 5M20 10h-9a7 7 0 0 0-7 7',settings:'M4 7h16M4 17h16M8 4v6M16 14v6',close:'m6 6 12 12M18 6 6 18'};
 function uiIcon(name){return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';}
 function workbenchItemLine(name,type,key){
  const label=D.esc(name),kind=D.esc(type);
@@ -389,7 +409,7 @@ function mountDefinitionEditorUI(host,screen,definition,openTypes){
   const sourceButton=collection.querySelector('#array-element-type-open,#type-array-element-open');
   if(!library&&!itemType.disabled&&!sourceButton){
    const define=document.createElement('button');define.type='button';define.className='editor-text-action';
-   define.textContent='型を定義へ';define.onclick=()=>openTypes();rows.append(define);
+   define.textContent='型を管理';define.onclick=()=>openTypes();rows.append(define);
   }
   if(variants){
    const legacy=document.createElement('p');legacy.className='editor-help';

@@ -113,7 +113,7 @@ function mountFormNavigation(host,def,context){
  if(!tools||!content)return;
  const panels=[...content.querySelectorAll('[data-form-panel]')],tabbed=def.formLayout?.mode==='tabs'&&panels.length>1;
  if(!tools.firstChild){
-  tools.innerHTML='<div class="form-tabs" role="tablist" aria-label="入力フォームのタブ"></div><label class="form-search"><input type="search" aria-label="入力欄を検索" placeholder="入力欄を検索"></label><div class="form-search-results" hidden><p role="status"></p><div class="form-search-list"></div></div>';
+  tools.innerHTML='<div class="form-tabs" role="tablist" aria-label="入力フォームのタブ"></div><label class="form-search">'+D.uiIcon('search')+'<input type="search" aria-label="入力欄を検索" placeholder="入力欄を検索"></label><div class="form-search-results" hidden><p role="status"></p><div class="form-search-list"></div></div>';
   tools.dataset.navId=String(++nextNavigationId);
  }
  const tablist=tools.querySelector('[role=tablist]'),search=tools.querySelector('input'),results=tools.querySelector('.form-search-results'),list=tools.querySelector('.form-search-list');

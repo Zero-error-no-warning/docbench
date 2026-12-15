@@ -3,22 +3,33 @@
 'use strict';
 const D=DocBench,$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],e=D.esc;
 let editorDocumentId=null,outputDocumentId=null,ruleCanvas=null,ruleAbort=null,ruleMount=0,selectedRuleId=null,ruleFocusTarget=null,ruleViewport=null,ruleSearch=null,typeRuleScope=null;
-let paneLayout=null,rendering=false,renderAgain=false,typeSelected=null,typeFieldSelected=null;
+let surfaceEvents=null,paneLayout=null,rendering=false,renderAgain=false,typeSelected=null,typeFieldSelected=null;
 let ws,view='definition',selected,undo=[],redo=[],db,saveTimer,toastTimer,userMode=location.hash.toLowerCase()!=='#editor',editorView='definition',errors=[],dragId,mergeSession,canvasSelected=null,canvasRange=null,canvasZoom=100,canvasSnap=true,canvasController=null,previewURL=null,canvasPart='whole',designPropertiesOpen=false,wordCellSelectionKey=null,wordFormatUI=null,wordRulerVisible=false;
-let wordWorkspaceUI=null,wordZoom=100,publishedWs=null,draftScreen=null,publishedModal=false;
+let lastWordPosition=null;
+let wordWorkspaceUI=null,wordZoom=matchMedia("(max-width:850px)").matches?0:100,publishedWs=null,draftScreen=null,publishedModal=false;
 const definitionDrafts=D.createDefinitionDrafts(),definitionPreviewValues=new Map(),typeRulePreviewValues=new Map(),relatedNavigation=[];
 function rememberOrigin(){relatedNavigation.push({definition:ws.definition.id,view,selected,typeSelected,typeFieldSelected,selectedRuleId,typeRuleScope,document:editorDocumentId,word:canvasController?.capture?.()});}
 function returnToOrigin(){const origin=relatedNavigation.pop();if(!origin||origin.definition!==ws.definition.id)return;view=editorView=origin.view;selected=origin.selected;typeSelected=origin.typeSelected;typeFieldSelected=origin.typeFieldSelected;selectedRuleId=origin.selectedRuleId;typeRuleScope=origin.typeRuleScope;editorDocumentId=origin.document;render();if(origin.word)canvasController?.restore?.(origin.word);}
 
 function publishedWorkspace(){return publishedWs||ws;}
 function usePublishedWorkspace(){if(draftScreen)definitionDrafts.capture(ws);else if(ws)publishedWs=ws;draftScreen=null;ws=definitionDrafts.enter(null,publishedWs);}
-function prepareDefinitionWorkspace(){if(!publishedWs)publishedWs=ws;const next=!publishedModal&&!userMode&&['types','definition','rules'].includes(view)?(view==='rules'&&typeRuleScope?'types':view):null;if(next===draftScreen)return;if(draftScreen)definitionDrafts.capture(ws);else publishedWs=ws;draftScreen=next;ws=definitionDrafts.enter(next,publishedWs);}
+function prepareDefinitionWorkspace(){
+ // Create the initial format layout before taking a draft baseline.
+ if(!draftScreen)for(const doc of ws.render.documents)D.ensureDesign(doc);
+ if(!publishedWs)publishedWs=ws;const next=!publishedModal&&!userMode&&['types','definition','rules'].includes(view)?(view==='rules'&&typeRuleScope?'types':view):null;if(next===draftScreen&&(next||definitionDrafts.isCurrent(ws)))return;if(draftScreen)definitionDrafts.capture(ws);else publishedWs=ws;draftScreen=next;ws=definitionDrafts.enter(next,publishedWs);}
 function formValues(){if(!['definition','rules'].includes(view))return ws.data.values;const id=ws.definition.id+':'+view;if(!definitionPreviewValues.has(id))definitionPreviewValues.set(id,D.clone(ws.data.values));return definitionPreviewValues.get(id);}
 function definitionDraftHistory(direction){const next=definitionDrafts.history(direction,ws);if(!next)return false;const previous=ws;ws=next;if(view==='definition')definitionPreviewValues.set(ws.definition.id+':'+view,D.rebasePreviewValues(previous.definition.fields,ws.definition.fields,formValues(),ws.actor));render();return true;}
 function applyDefinitionDraft(){if(!draftScreen)return false;definitionDrafts.capture(ws);const next=definitionDrafts.result(publishedWorkspace());if(next.conflicts.length){notify('他の画面で同じ設定が更新されています。キャンセルして最新の設定を読み直してください。');return false;}const original=new Set(D.validateDefinition(publishedWs.definition,publishedWs.render).errors.map(x=>x.path+':'+x.message)),issues=D.validateDefinition(next.value.definition,next.value.render).errors.filter(x=>!original.has(x.path+':'+x.message)&&!/^render|^documents|^blocks/.test(x.path));if(issues.length){if(!D.showDefinitionIssues($('#app'),issues))notify(issues.slice(0,3).map(x=>x.message).join('／'));return false;}const key=draftScreen;usePublishedWorkspace();definitionDrafts.clear(key);mutate(()=>{ws=next.value;});if(key==='rules'||view==='rules'&&typeRuleScope)notify('この画面の定義の変更をまとめて反映しました');return true;}
 function definitionDraftImpact(){const base=publishedWorkspace(),next=definitionDrafts.result(base).value,oldFields=D.allFields(base.definition),fields=D.allFields(next.definition),changed=fields.filter(x=>!D.equal(oldFields.find(y=>y.field.id===x.field.id)?.field,x.field)).length+oldFields.filter(x=>!fields.some(y=>y.field.id===x.field.id)).length;const keys=[...new Set([...Object.keys(base.data.values),...Object.keys(next.data.values)])].filter(key=>!D.equal(base.data.values[key],next.data.values[key]));const names=keys.map(key=>next.definition.fields.find(f=>f.key===key)?.label||base.definition.fields.find(f=>f.key===key)?.label||key);return (changed?'変更する項目 '+changed+'件。':'')+(names.length?'入力値の更新：'+names.slice(0,3).join('、')+(names.length>3?' ほか'+(names.length-3)+'件':'')+'。':'実際の入力値の変更なし。');}
 function syncDefinitionDraftUI(){const state=definitionDrafts.status(),bar=$('#definition-draft-actions');if(!bar)return;bar.querySelector('[data-draft-status]').textContent=state.conflicts.length?'確定済みの設定と競合しています':state.dirty?'未適用の変更があります': 'この画面の定義は適用済み';bar.querySelector('[data-draft-apply]').disabled=!state.dirty||!!state.conflicts.length;bar.querySelector('[data-draft-cancel]').disabled=!state.dirty;$('#undo').disabled=!(state.canUndo||undo.length);$('#redo').disabled=!(state.canRedo||redo.length);bar.querySelector('[data-draft-impact]').textContent=state.dirty?definitionDraftImpact()+(state.storageFailed?'下書きを保存できません。画面を閉じないでください。':'反映するまで入力・出力には適用されません。'): '選択・検索・試入力だけでは、確定済みの内容は変わりません。';}
-function mountDefinitionDraftUI(){if(!draftScreen)return;const work=$('#app > .builder,#app > .rule-workbench');if(!work)return;const bar=document.createElement('div');bar.id='definition-draft-actions';bar.className='definition-draft-actions';bar.innerHTML='<div><strong data-draft-status role="status"></strong><small data-draft-impact></small></div><button type="button" data-draft-cancel>キャンセル</button><button type="button" class="primary" data-draft-apply>'+({types:'型定義に反映',definition:'要件に反映',rules:'条件に反映'})[draftScreen]+'</button>';work.append(bar);bar.querySelector('[data-draft-apply]').onclick=applyDefinitionDraft;bar.querySelector('[data-draft-cancel]').onclick=()=>{const key=draftScreen;usePublishedWorkspace();definitionDrafts.clear(key);render();notify('この画面の未適用の変更を破棄しました');};syncDefinitionDraftUI();}
+function mountDefinitionDraftUI(){if(!draftScreen)return;const work=$('#app > .builder,#app > .rule-workbench');if(!work)return;const bar=document.createElement('div');bar.id='definition-draft-actions';bar.className='definition-draft-actions';bar.innerHTML='<div><strong data-draft-status role="status"></strong><small data-draft-impact></small></div><button type="button" data-draft-cancel>キャンセル</button><button type="button" class="primary" data-draft-apply>'+({types:'型定義に反映',definition:'要件に反映',rules:'条件に反映'})[draftScreen]+'</button>';work.append(bar);const apply=bar.querySelector('[data-draft-apply]');
+ apply.onclick=applyDefinitionDraft;
+ // Native change runs on blur. A disabled button would swallow the first click.
+ work.addEventListener('input',event=>{
+  if(!event.target.matches('input[data-prop],textarea[data-prop],#type-name')||event.target.closest('.form-preview'))return;
+  if(!definitionDrafts.status().conflicts.length)apply.disabled=false;
+ });
+ bar.querySelector('[data-draft-cancel]').onclick=()=>{const key=draftScreen;usePublishedWorkspace();definitionDrafts.clear(key);render();notify('この画面の未適用の変更を破棄しました');};syncDefinitionDraftUI();}
 const continuity=D.createInteractionContinuity($('#app'));D.uiContinuity=continuity;let modalReturn=null;
 $('#modal').addEventListener('close',()=>{if(publishedModal){publishedModal=false;render();}if(document.activeElement===document.body||$('#modal').contains(document.activeElement))continuity.restoreFocus(modalReturn);modalReturn=null;});
 for(const [id,name,label]of [['sidebar-toggle','menu','サイドバー'],['undo','undo','元に戻す'],['redo','redo','やり直す']]){const button=$('#'+id);button.innerHTML=D.uiIcon(name);if(id!=='sidebar-toggle')button.setAttribute('aria-label',label);}
@@ -28,6 +39,12 @@ window.addEventListener('unhandledrejection',ev=>{report(ev.reason);});
 function openModal(title,html){if(!$('#modal').open)modalReturn=continuity.captureFocus();$('#modal-title').textContent=title;$('#modal-body').innerHTML=html;if(!$('#modal').open)$('#modal').showModal();}
 $('#modal-close').onclick=()=>$('#modal').close();
 let workspaceReady = false, unsavedChanges = false, saveGeneration = 0;
+let hasDocument=false;
+const workspaceUI=D.setupWorkspace({
+ ready:()=>workspaceReady&&$('#start').hidden, pending:definitionDrafts.pending,
+ commitInput:continuity.commitInput, save:quickSave, open:action=>openFiles('Workspace',action),
+ recent:openCaseList, startCase:()=>{try{openCaseStart(D.envelope(publishedWorkspace(),'FormTemplate'));}catch(error){report(error);}}
+});
 function readRawStore(key) {
  if (!db) return Promise.resolve(localStorage.getItem('docbench:'+key));
  return new Promise((resolve,reject)=>{
@@ -83,12 +100,12 @@ function writeStore(key,workspace,preserveOriginal=false) {
  });
 }
 async function autoSave(){
- if(!workspaceReady)return;
+ if(!workspaceReady||!hasDocument)return;
  const version=++saveGeneration;
  try {
   await writeStore('current',publishedWorkspace());
   if(version===saveGeneration){unsavedChanges=false;$('#save-status').textContent='このブラウザに保存済み';}
- }catch(err){$('#save-status').textContent='自動保存できません';notify('自動保存できません。保存・読込からJSONを保存してください。');}
+ }catch(err){$('#save-status').textContent='自動保存できません';notify('自動保存できません。「ファイル」からJSONを保存してください。');}
 }
 function scheduleSave(){unsavedChanges=true;saveGeneration++;clearTimeout(saveTimer);$('#save-status').textContent='保存中…';saveTimer=setTimeout(autoSave,350);}
 async function downloadOriginal(key){
@@ -98,17 +115,20 @@ async function downloadOriginal(key){
  D.download(blob,'docbench-recovery-original.json');
 }
 function mutate(fn,refresh=true,preview=true,undoBase=null){if(draftScreen){const before=D.clone(ws),trial=D.clone(formValues());fn();if(view==='definition'&&!D.equal(before.definition.fields,ws.definition.fields))definitionPreviewValues.set(ws.definition.id+':'+view,D.rebasePreviewValues(before.definition.fields,ws.definition.fields,trial,ws.actor));definitionDrafts.change(before,ws);if(refresh)render();else if(preview)updatePreview();updateHeader();syncDefinitionDraftUI();return;}undo.push(undoBase||D.clone(ws));if(undo.length>40)undo.shift();redo=[];fn();publishedWs=ws;scheduleSave();if(refresh)render();else if(preview)updatePreview();updateHeader();}
-function updateHeader(){$('#workspace-title').textContent=ws.caseName||ws.definition.title;$('#workspace-title').title=ws.definition.title;$('#definition-settings').hidden=userMode;$('#workspace-new').hidden=userMode;$('#branch-badge').textContent='⑂ '+ws.currentBranch;$('#actor').value=ws.actor;const draftState=definitionDrafts.status();$('#undo').disabled=!(draftScreen&&draftState.canUndo||undo.length);$('#redo').disabled=!(draftScreen&&draftState.canRedo||redo.length);document.body.classList.toggle('only-user',userMode);$('#mode-switch').textContent=userMode?'編集者画面へ':'入力者画面へ';$('#mode-switch').title=$('#mode-switch').textContent;$$('[data-view]').forEach(b=>(b.classList.toggle('active',b.dataset.view===view),b.setAttribute('aria-current',b.dataset.view===view?'page':'false')));}
+function updateHeader(){$('#workspace-title').textContent=ws.caseName||ws.definition.title;$('#workspace-title').title=ws.definition.title;$('#definition-settings').hidden=userMode;$('#workspace-new').hidden=userMode;$('#branch-badge').textContent='⑂ '+ws.currentBranch;$('#actor').value=ws.actor;const draftState=definitionDrafts.status();$('#undo').disabled=!(draftScreen&&draftState.canUndo||undo.length);$('#redo').disabled=!(draftScreen&&draftState.canRedo||redo.length);document.body.classList.toggle('only-user',userMode);const mode=userMode?'編集者画面へ':'入力者画面へ';
+ $('#mode-switch .sidebar-label').textContent=mode;$('#mode-switch').title=mode;
+ $('#mode-switch').setAttribute('aria-label',mode);
+ document.title=$('#workspace-title').textContent+' – DocBench';workspaceUI.sync();$$('[data-view]').forEach(b=>(b.classList.toggle('active',b.dataset.view===view),b.setAttribute('aria-current',b.dataset.view===view?'page':'false')));}
 $('#undo').onclick=()=>{if(draftScreen&&definitionDraftHistory('undo'))return;if(!undo.length)return;usePublishedWorkspace();continuity.resetDrafts();redo.push(D.clone(ws));ws=undo.pop();publishedWs=ws;scheduleSave();render();};$('#redo').onclick=()=>{if(draftScreen&&definitionDraftHistory('redo'))return;if(!redo.length)return;usePublishedWorkspace();continuity.resetDrafts();undo.push(D.clone(ws));ws=redo.pop();publishedWs=ws;scheduleSave();render();};
-document.addEventListener('keydown',ev=>{if(!ev.defaultPrevented&&!ev.composedPath()[0]?.isContentEditable&&(ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==='z'&&!['INPUT','TEXTAREA'].includes(ev.target.tagName)&&!ev.target.isContentEditable){ev.preventDefault();$(ev.shiftKey?'#redo':'#undo').click();}});
 $('#actor').onchange=ev=>mutate(()=>{ws.actor=ev.target.value.trim()||'作成者';},false);
 function syncModeFromURL(){
- if(!workspaceReady)return;
+ if(!workspaceReady||!hasDocument)return;
  const nextUser=location.hash.toLowerCase()!=='#editor';
  if(nextUser===userMode)return;
  if(!userMode&&['types','definition','render','rules'].includes(view))editorView=view;
  userMode=nextUser;view=userMode?'form':editorView;
  if(!ws)return;
+ if(userMode&&editorView==='render')outputDocumentId=editorDocumentId;
  if($('#modal').open)$('#modal').close();
  render();
 }
@@ -120,20 +140,23 @@ $('#mode-switch').onclick=switchMode;
 $('#definition-settings').onclick=()=>{
  if(userMode)return;usePublishedWorkspace();publishedModal=true;
  openModal('書類全体の設定','<label>書類名<input id="def-title" value="'+e(ws.definition.title)+'"></label><label>入力者への説明<textarea id="def-description">'+e(ws.definition.description)+'</textarea></label><button id="def-apply" class="primary">反映</button>');
- $('#def-apply').onclick=()=>{const title=$('#def-title').value,description=$('#def-description').value;if(title!==ws.definition.title||description!==ws.definition.description)mutate(()=>{ws.definition.title=title;ws.definition.description=description;});$('#modal').close();};
+ $('#def-title').select();$('#def-title').onkeydown=ev=>{if(ev.key==='Enter'&&!ev.isComposing)$('#def-apply').click();};
+ $('#def-apply').onclick=()=>{const title=$('#def-title').value.trim(),description=$('#def-description').value;if(!title){$('#def-title').focus();return;}if(title!==ws.definition.title||description!==ws.definition.description)mutate(()=>{const docs=ws.render.documents;if(docs.length===1&&/^無題の/.test(ws.definition.title)&&docs[0].title===ws.definition.title)docs[0].title=title;ws.definition.title=title;ws.definition.description=description;});$('#modal').close();};
 };
 
 $('#workspace-new').onclick=()=>{
  if(userMode)return;usePublishedWorkspace();publishedModal=true;
- openModal('新規書類を作成','<label>書類名<input id="new-workspace-title" value="新しい書類" maxlength="200"></label><label>入力者への説明<textarea id="new-workspace-description"></textarea></label><label>最初の書類の出力形式<select id="new-workspace-format">'+options(D.formats.map(format=>({value:format,label:D.formatNames[format]})),'docx')+'</select></label><p class="muted">入力項目・入力値・出力デザインが空の新規書類を作成します。現在の内容は自動バックアップに残し、Undoでも戻せます。</p><div class="button-row"><button id="workspace-save-current">現在の全体を保存</button><button id="workspace-create" class="primary">新規作成</button></div>');
+ openModal('新規書類を作成','<label>書類名<input id="new-workspace-title" value="新しい書類" maxlength="200"></label><label>入力者への説明<textarea id="new-workspace-description"></textarea></label><label>最初の書類の出力形式<select id="new-workspace-format">'+options(D.formats.map(format=>({value:format,label:D.formatNames[format]})),'docx')+'</select></label><p class="muted">入力項目・入力値・出力デザインが空の新規書類を作成します。現在の内容は自動バックアップに残し、Undoでも戻せます。</p><div class="button-row"><button id="workspace-save-current">現在の全体を保存</button><button id="workspace-create">入力項目から作成</button><button id="workspace-write" class="primary">書類を編集</button></div>');
  $('#workspace-save-current').onclick=()=>{try{D.download(D.encodeJSON(D.envelope(publishedWorkspace(),'Workspace'),false),'docbench-workspace.json');}catch(err){report(err);}};
- $('#workspace-create').onclick=async()=>{const title=$('#new-workspace-title').value.trim(),description=$('#new-workspace-description').value,format=$('#new-workspace-format').value;if(!title){notify('書類名を入力してください');$('#new-workspace-title').focus();return;}const button=$('#workspace-create');button.disabled=true;try{await writeStore('case:'+ws.id,ws);await writeStore('backup',ws);mutate(()=>{ws=D.createWorkspace(title,ws.actor,format,description);selected=typeSelected=typeFieldSelected=selectedRuleId=ruleFocusTarget=ruleViewport=ruleSearch=editorDocumentId=outputDocumentId=canvasSelected=canvasRange=null;errors=[];view=editorView='definition';});$('#modal').close();notify('空の新規書類を作成しました');}catch(err){report(err);if(button.isConnected)button.disabled=false;}};
+ $('#new-workspace-title').select();
+ $('#new-workspace-title').onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing)$('#workspace-write').click();};
+ $('#workspace-write').onclick=$('#workspace-create').onclick=async event=>{const title=$('#new-workspace-title').value.trim(),description=$('#new-workspace-description').value,format=$('#new-workspace-format').value;if(!title){notify('書類名を入力してください');$('#new-workspace-title').focus();return;}const button=event.currentTarget;$('#workspace-create').disabled=$('#workspace-write').disabled=true;try{await writeStore('case:'+ws.id,ws);await writeStore('backup',ws);mutate(()=>{ws=D.createWorkspace(title,ws.actor,format,description);selected=typeSelected=typeFieldSelected=selectedRuleId=ruleFocusTarget=ruleViewport=ruleSearch=editorDocumentId=outputDocumentId=canvasSelected=canvasRange=lastWordPosition=null;errors=[];relatedNavigation.length=0;typeRuleScope=null;view=editorView=button.id==='workspace-write'?'render':'definition';});$('#modal').close();focusDocument();notify('空の新規書類を作成しました');}catch(err){report(err);if(button.isConnected)$('#workspace-create').disabled=$('#workspace-write').disabled=false;}};
 };
 
-let sidebarCollapsed=false,mobileSidebarOpen=false;const narrowSidebar=matchMedia('(max-width:850px)');try{sidebarCollapsed=localStorage.getItem('docbench:sidebarCollapsed')==='true';}catch{}
+let sidebarCollapsed=true,mobileSidebarOpen=false;const narrowSidebar=matchMedia('(max-width:850px)');try{sidebarCollapsed=localStorage.getItem('docbench:sidebarCollapsed')!=='false';}catch{}
 function updateSidebar(){const collapsed=narrowSidebar.matches?!mobileSidebarOpen:sidebarCollapsed;document.body.classList.toggle('sidebar-collapsed',collapsed);const button=$('#sidebar-toggle');button.setAttribute('aria-expanded',String(!collapsed));button.title=collapsed?'サイドバーを開く':'サイドバーを折りたたむ';button.setAttribute('aria-label',button.title);}
 $('#sidebar-toggle').onclick=()=>{if(narrowSidebar.matches)mobileSidebarOpen=!mobileSidebarOpen;else{sidebarCollapsed=!sidebarCollapsed;try{localStorage.setItem('docbench:sidebarCollapsed',String(sidebarCollapsed));}catch{}}updateSidebar();};updateSidebar();
-function resizeDefinitionEditors(){if(['types','definition'].includes(view))render();}
+function resizeDefinitionEditors(){if(workspaceReady&&hasDocument&&['types','definition'].includes(view))render();}
 narrowSidebar.addEventListener('change',()=>{mobileSidebarOpen=false;updateSidebar();resizeDefinitionEditors();});
 matchMedia('(max-width:1100px)').addEventListener('change',resizeDefinitionEditors);
 document.addEventListener('pointerdown',event=>{if(narrowSidebar.matches&&mobileSidebarOpen&&!event.target.closest('#app-sidebar,#sidebar-toggle')){mobileSidebarOpen=false;updateSidebar();}},true);
@@ -142,7 +165,10 @@ $('.workspace-info').addEventListener('toggle',()=>{if($('.workspace-info').open
 
 window.addEventListener('hashchange',syncModeFromURL);
 window.addEventListener('popstate',syncModeFromURL);
-$$('[data-view]').forEach(b=>b.onclick=()=>{if(narrowSidebar.matches){mobileSidebarOpen=false;updateSidebar();}view=b.dataset.view;if(view!=='rules')typeRuleScope=null;if(view==='rules'){openRuleEditor();return;}if(!userMode&&['types','definition','render','rules'].includes(view))editorView=view;render();});
+$$('[data-view]').forEach(b=>b.onclick=()=>{if(narrowSidebar.matches){mobileSidebarOpen=false;updateSidebar();}
+ if(view==='render'&&b.dataset.view==='form')outputDocumentId=editorDocumentId;
+ if(view==='form'&&b.dataset.view==='render')editorDocumentId=outputDocumentId;
+ view=b.dataset.view;if(view!=='rules')typeRuleScope=null;if(view==='rules'){openRuleEditor();return;}if(!userMode&&['types','definition','render','rules'].includes(view))editorView=view;render();focusDocument();});
 function typeOwner(id){const current=D.allFields(ws.definition).find(x=>x.field.id===id);if(!current)return null;return D.allFields(ws.definition).filter(x=>x.field.typeRef&&(current.path===x.path||current.path.startsWith(x.path+'.'))).sort((a,b)=>a.path.length-b.path.length)[0]||null;}
 function fieldTypeOptions(f){return '<optgroup label="基本型">'+options(D.types.filter(value=>value!=='Union'||f.type==='Union'&&!f.typeRef).map(value=>({value,label:D.basicTypeLabel(value)})),f.typeRef?'':f.type)+'</optgroup><optgroup label="登録した型">'+options(D.availableTypes(ws.definition).map(t=>({value:'@'+t.id,label:t.name})),f.typeRef?'@'+f.typeRef.id:'')+'</optgroup>';}
 function openTypeLibrary(id){if(view!=='types')rememberOrigin();D.setTaskPane(ws.definition.id,'types',id?'edit':'list');typeSelected=id;typeFieldSelected=null;view=editorView='types';render();}
@@ -164,7 +190,7 @@ function expandDefinitionParents(id){const target=findField(id);if(!target)retur
 function rewriteValues(fs,obj,id,operation){if(!obj||typeof obj!=='object')return;for(const f of fs){if(f.id===id)operation(obj,f);if(f.type==='Object')rewriteValues(f.fields||[],obj[f.key],id,operation);if(f.type==='Union'){const variant=D.arrayVariant(f,obj[f.key]);if(variant)rewriteValues([variant],obj[f.key],id,operation);}if(['Array','Table'].includes(f.type)&&Array.isArray(obj[f.key]))for(const row of obj[f.key])rewriteValues(D.rowFields(f,row),row,id,operation);}}
 function addField(type='String',parent){if(parent)expandDefinitionParents(parent.id);mutate(()=>{const list=parent?parent.fields:ws.definition.fields;let n=list.length+1;while(list.some(f=>f.key==='field'+n))n++;const f=D.field('field'+n,'新しい項目',type);if(!parent&&ws.definition.formLayout)f.section=ws.definition.formLayout.tabs[0].name;if(['Object','Array','Table'].includes(type)){f.fields=type==='Object'?[]:[D.field('name','名称'),D.field('value','値','Integer')];if(type==='Array')f.itemType='Object';if(type!=='Object')Object.assign(f,{minItems:0,maxItems:30,initialRows:0,rowLabel:'行',allowAdd:true,allowDelete:true,allowDuplicate:true,allowReorder:true});}if(type==='TreeEnum')Object.assign(f,D.treeExample());if(['Enum','MultiEnum'].includes(type))f.options=['選択肢1','選択肢2'];list.push(f);selected=f.id;if(!parent)ws.data.values[f.key]=D.defaultValue(f,ws.actor);else rewriteValues(ws.definition.fields,ws.data.values,parent.id,(obj,p)=>{const targets=p.type==='Object'?[obj[p.key]]:obj[p.key]||[];for(const target of targets)if(target)target[f.key]=D.defaultValue(f,ws.actor);});});}
 function setProperty(name,value){const info=findField(selected);if(!info)return;
- if(name==='section'&&ws.definition.formLayout){mutate(()=>{info.field.section=value;info.field.group='';});return;}const f=info.field,originalType=f.type,binding=typeOwner(f.id);if(name==='type'&&String(value).startsWith('@')){const selector=$('[data-prop="type"]');if(selector)selector.value=f.typeRef?'@'+f.typeRef.id:f.type;const t=D.availableTypes(ws.definition).find(t=>t.id===value.slice(1));if(t&&f.typeRef?.id!==t.id){const issues=D.typeSchemaErrors(t.schema,ws.definition,t.id);if(issues.length){notify(issues[0].message);return;}mutate(()=>D.applyType(ws,f.id,{id:t.id}));}return;}if(binding&&(binding.field.id!==f.id&&name!=='required'||binding.field.id===f.id&&!['label','key','description','section','group','required','type'].includes(name))){notify('構造と入力規則は「型を定義」で編集してください');return;}if(name==='type'&&f.typeRef&&value===f.type){mutate(()=>D.detachType(f));return;}if(name==='itemType'&&value===D.arrayItemType(f))return;if(name!=='itemType'&&D.equal(f[name],value)&&!(name==='required'&&value&&f.requiredWhen))return;
+ if(name==='section'&&ws.definition.formLayout){mutate(()=>{info.field.section=value;info.field.group='';});return;}const f=info.field,originalType=f.type,binding=typeOwner(f.id);if(name==='type'&&String(value).startsWith('@')){const selector=$('[data-prop="type"]');if(selector)selector.value=f.typeRef?'@'+f.typeRef.id:f.type;const t=D.availableTypes(ws.definition).find(t=>t.id===value.slice(1));if(t&&f.typeRef?.id!==t.id){const issues=D.typeSchemaErrors(t.schema,ws.definition,t.id);if(issues.length){notify(issues[0].message);return;}mutate(()=>D.applyType(ws,f.id,{id:t.id}));}return;}if(binding&&(binding.field.id!==f.id&&name!=='required'||binding.field.id===f.id&&!['label','key','description','section','group','required','type'].includes(name))){notify('構造と入力規則は「型を管理」で編集してください');return;}if(name==='type'&&f.typeRef&&value===f.type){mutate(()=>D.detachType(f));return;}if(name==='itemType'&&value===D.arrayItemType(f))return;if(name!=='itemType'&&D.equal(f[name],value)&&!(name==='required'&&value&&f.requiredWhen))return;
  if(name==='key'){if(value===f.key)return;if(!D.safeKey(value)||info.list.some(x=>x!==f&&x.key===value)){notify('項目キーが無効または重複しています');render();return;}mutate(()=>{const old=f.key;rewriteValues(ws.definition.fields,ws.data.values,f.id,obj=>{obj[value]=obj[old];delete obj[old];});for(const b of D.outputDesigns(ws.render).flatMap(r=>r.blocks||[]))if(b.field===info.path||b.field?.startsWith(info.path+'.'))b.field=b.field.replace(info.path,info.path.split('.').slice(0,-1).concat(value).join('.'));for(const x of D.allFields(ws.definition))for(const name of ['visibleWhen','requiredWhen']){const c=x.field[name];if(c&&(c.field===info.path||c.field?.startsWith(info.path+'.')))c.field=info.path.split('.').slice(0,-1).concat(value).join('.')+c.field.slice(info.path.length);}for(const n of D.ruleGraph(ws.definition).nodes)if(['field','treeMatch'].includes(n.type)&&(n.field===info.path||n.field?.startsWith(info.path+'.')))n.field=info.path.split('.').slice(0,-1).concat(value).join('.')+n.field.slice(info.path.length);for(const b of D.outputDesigns(ws.render).flatMap(r=>r.blocks||[]))if(b.when?.field===info.path)b.when.field=info.path.split('.').slice(0,-1).concat(value).join('.');for(const r of D.outputDesigns(ws.render))r.template=String(r.template||'').replace(/{{\s*([^{}]+?)\s*}}/g,(m,p)=>p===info.path?'{{'+info.path.split('.').slice(0,-1).concat(value).join('.')+'}}':m);const renameRef=p=>p===info.path||p?.startsWith(info.path+'.')?info.path.split('.').slice(0,-1).concat(value).join('.')+p.slice(info.path.length):p;const visit=node=>{if(!node||typeof node!=='object')return;if((['fieldRef','repeatBlock'].includes(node.type)||node.type==='tableRow'&&node.attrs?.repeatGroup)&&node.attrs)node.attrs.field=renameRef(node.attrs.field);if(node.type==='conditionBlock'&&node.attrs?.when?.field)node.attrs.when.field=renameRef(node.attrs.when.field);for(const child of node.content||[])visit(child);};for(const r of D.outputDesigns(ws.render))for(const b of r.blocks||[])visit(b.content);const parentPath=info.path.split('.').slice(0,-1).join('.');const parent=parentPath?D.fieldAt(ws.definition,parentPath):null;D.renameTypeRuleField(parent,old,value);if(parent)for(const name of ['businessKey','uniqueBy','sortBy'])if(parent[name]===old)parent[name]=value;f.key=value;});return;}
  mutate(()=>{if(name==='required'&&binding&&binding.field.id!==f.id)f.requiredOverride=value;if(value===''&&name!=='description'&&name!=='group'&&name!=='section'&&name!=='label')delete f[name];else if(name!=='itemType')f[name]=value;if(name==='required'&&value)delete f.requiredWhen;
  if(name==='type'){if(originalType==='TreeEnum')delete f.default;delete f.typeRef;delete f.typeFieldId;delete f.presentation;delete f.itemVariants;delete f.fields;delete f.typeRuleGraph;delete f.options;delete f.leafOnly;delete f.treeInput;if(value==='TreeEnum'){delete f.default;Object.assign(f,D.treeExample());}if(['Object','Array','Table','Union'].includes(value)){f.fields=[];if(value==='Array')f.itemType='Object';if(value!=='Object')Object.assign(f,{minItems:0,initialRows:0,maxItems:30,allowAdd:true,allowDelete:true,allowDuplicate:true,allowReorder:true,rowLabel:'行'});}if(['Enum','MultiEnum'].includes(value))f.options=['選択肢1','選択肢2'];rewriteValues(ws.definition.fields,ws.data.values,f.id,obj=>{obj[f.key]=D.defaultValue(f,ws.actor);});}
@@ -262,7 +288,7 @@ function fieldPlacementProperties(f){
  return '<label>タブ<select data-prop="section">'+options(sections.map(t=>t.name),loc.tab)+'</select></label><label>グループ<select data-prop="group">'+options([...tab.groups.keys()].filter(Boolean),loc.group,'グループなし')+'</select></label>';
 }
 function renderDefinition(){definitionPreviewValues.set(ws.definition.id+':'+view,normalizeValues(ws.definition.fields,formValues()));const info=findField(selected)||{field:ws.definition.fields[0]};if(info.field)selected=info.field.id;const f=info.field;let properties=f?'<div class="property-grid">'+prop('label','表示名',f.label)+prop('key','項目キー',f.key)+'<label class="wide">入力形式<select data-prop="type">'+fieldTypeOptions(f)+'</select></label></div><details data-disclosure="field-description"><summary>説明・グループ<span class="detail-status">'+(f.description||f.section||f.group?'設定あり':'未設定')+'</span></summary><div class="property-grid">'+fieldPlacementProperties(f)+'<label class="wide">説明文<textarea data-prop="description">'+e(f.description)+'</textarea></label></div></details><label class="check"><input data-prop="required" type="checkbox" '+(f.required?'checked':'')+'>入力必須（表示されているとき）</label>':'<div class="empty">「項目追加」を押して入力項目を追加してください。</div>';
- if(f){const binding=typeOwner(f.id);if(binding){properties+='<div class="notice type-binding"><strong>'+e(D.typeName(ws.definition,binding.field))+'</strong><p>構造・入力規則は「型を定義」で編集します。</p><div class="button-row"><button id="field-type-open">型を開く</button><button id="field-type-detach">通常の項目に展開</button></div></div>';}else properties+='<details data-disclosure="field-register"><summary>型として再利用</summary><button id="field-register-type">この項目を型として登録</button></details>';properties+='<details data-disclosure="field-validation"><summary>入力規則</summary><div class="property-grid">';if(['String','Text','RichText'].includes(f.type))properties+=prop('minLength','最小文字数',f.minLength,'number','min="0"')+prop('maxLength','最大文字数',f.maxLength,'number','min="0"');if(['Integer','Float'].includes(f.type))properties+=prop('min','最小値',f.min,'number','step="any"')+prop('max','最大値',f.max,'number','step="any"');if(['Date','DateTime'].includes(f.type))properties+=prop('minDate','最も早い日付',f.minDate,f.type==='Date'?'date':'datetime-local')+prop('maxDate','最も遅い日付',f.maxDate,f.type==='Date'?'date':'datetime-local');if(['Enum','MultiEnum'].includes(f.type))properties+='<label class="wide">選択肢（1行に1件）<textarea data-prop="options">'+e((f.options||[]).join('\n'))+'</textarea></label>';if(f.type==='MultiEnum')properties+=prop('minSelections','最小選択数',f.minSelections,'number','min="0"')+prop('maxSelections','最大選択数',f.maxSelections,'number','min="0"');properties+='</div></details><details data-disclosure="field-conditions"><summary>表示・必須条件<span class="detail-status">'+(f.visibleWhen||f.requiredWhen||f.typeVisibleWhen?'設定あり':'条件なし')+'</span></summary>'+(f.typeVisibleWhen?'<p class="muted">この項目には型の表示条件があります。書類側でも条件を設定した場合は、両方を満たすときに表示します。</p>':'')+conditionHTML('visible','表示する条件：参照項目',f.visibleWhen)+conditionHTML('required','必須にする条件：参照項目',f.requiredWhen)+'<p class="muted">表示条件が一致しない項目は入力・検証・書類出力の対象から外します。入力済みの値は保存し、再表示時に戻します。</p></details>';
+ if(f){const binding=typeOwner(f.id);if(binding){properties+='<div class="notice type-binding"><strong>'+e(D.typeName(ws.definition,binding.field))+'</strong><p>構造・入力規則は「型を管理」で編集します。</p><div class="button-row"><button id="field-type-open">型を開く</button><button id="field-type-detach">通常の項目に展開</button></div></div>';}else properties+='<details data-disclosure="field-register"><summary>型として再利用</summary><button id="field-register-type">この項目を型として登録</button></details>';properties+='<details data-disclosure="field-validation"><summary>入力規則</summary><div class="property-grid">';if(['String','Text','RichText'].includes(f.type))properties+=prop('minLength','最小文字数',f.minLength,'number','min="0"')+prop('maxLength','最大文字数',f.maxLength,'number','min="0"');if(['Integer','Float'].includes(f.type))properties+=prop('min','最小値',f.min,'number','step="any"')+prop('max','最大値',f.max,'number','step="any"');if(['Date','DateTime'].includes(f.type))properties+=prop('minDate','最も早い日付',f.minDate,f.type==='Date'?'date':'datetime-local')+prop('maxDate','最も遅い日付',f.maxDate,f.type==='Date'?'date':'datetime-local');if(['Enum','MultiEnum'].includes(f.type))properties+='<label class="wide">選択肢（1行に1件）<textarea data-prop="options">'+e((f.options||[]).join('\n'))+'</textarea></label>';if(f.type==='MultiEnum')properties+=prop('minSelections','最小選択数',f.minSelections,'number','min="0"')+prop('maxSelections','最大選択数',f.maxSelections,'number','min="0"');properties+='</div></details><details data-disclosure="field-conditions"><summary>表示・必須条件<span class="detail-status">'+(f.visibleWhen||f.requiredWhen||f.typeVisibleWhen?'設定あり':'条件なし')+'</span></summary>'+(f.typeVisibleWhen?'<p class="muted">この項目には型の表示条件があります。書類側でも条件を設定した場合は、両方を満たすときに表示します。</p>':'')+conditionHTML('visible','表示する条件：参照項目',f.visibleWhen)+conditionHTML('required','必須にする条件：参照項目',f.requiredWhen)+'<p class="muted">表示条件が一致しない項目は入力・検証・書類出力の対象から外します。入力済みの値は保存し、再表示時に戻します。</p></details>';
  if(f.type==='Union')properties+=D.arrayVariantSettings(ws.definition,f,undefined,true);
  if(f.type==='TreeEnum')properties+=D.treeSettingsHTML(f,!!typeOwner(f.id));
  properties+=presentationHTML(f);
@@ -357,19 +383,30 @@ function mountFormNavigation(){
  D.mountFormNavigation($('#app'),ws.definition,ws.id+':'+view);
  if(view==='form'&&!ws.definition.formLayout)D.mountInputSections($('#app'));
 }
-function inputFormsHTML(){return '<div data-form-tools></div><div data-form-content>'+formHTML()+'</div>';}
+function inputFormsHTML(){
+ if(!ws.definition.fields.length){
+  if(view==='definition')return '<p class="form-empty">項目を追加すると、ここで入力を試せます。</p>';
+  return '<div class="form-empty"><h3>入力項目はありません</h3><p>書類をそのまま出力できます。</p>'+
+   (userMode?'':'<button id="empty-add-field">入力項目を設定</button>')+'</div>';
+ }
+ return '<div data-form-tools></div><div data-form-content>'+formHTML()+'</div>';}
 function formSignature(){return D.inputState(ws.definition,formValues()).signature();}
 function requiredCounts(){const input=D.inputState(ws.definition,formValues()),fields=ws.definition.fields.filter(f=>input.visible(f.key)&&input.required(f));return {total:fields.length,filled:fields.filter(f=>{const value=input.raw[f.key];return f.type==='Union'?!!D.arrayVariant(f,value):value!==''&&value!=null&&(!Array.isArray(value)||value.length>0);}).length};}
 function refreshInputForms(){
  if(continuity.defer('forms',refreshInputForms))return;const editing=continuity.capture();
  const active=document.activeElement,path=active?.dataset.input,choice=active?.dataset.choice,treeLevel=active?.dataset.treeLevel,selection=path?{start:active.selectionStart,end:active.selectionEnd,direction:active.selectionDirection}:null,x=window.scrollX,y=window.scrollY;
  const tables=$$('.table-scroll[data-table-path]').map(el=>({path:el.dataset.tablePath,top:el.scrollTop,left:el.scrollLeft}));
- $$('[data-form-content]').forEach(el=>el.innerHTML=formHTML());mountFormNavigation();if($('#input-issues')){$('#input-issues').innerHTML=issueList(errors);D.mountInputErrors($('#app'));}bindForm();
+ $$('[data-form-content]').forEach(el=>el.innerHTML=formHTML());mountFormNavigation();showInputIssues();bindForm();
  for(const saved of tables){const el=$$('.table-scroll[data-table-path]').find(el=>el.dataset.tablePath===saved.path);if(el){el.scrollTop=saved.top;el.scrollLeft=saved.left;}}
  const target=path?$$('[data-input]').find(el=>el.dataset.input===path&&el.dataset.choice===choice&&(treeLevel===undefined||el.dataset.treeLevel===treeLevel)):null;if(target){target.focus({preventScroll:true});if(selection.start!=null&&typeof target.setSelectionRange==='function')target.setSelectionRange(selection.start,selection.end,selection.direction||'none');}
  window.scrollTo(x,y);continuity.restore(editing);
 }
 function updateRequiredProgress(){
+ if(view==='form'&&errors.length){
+  errors=[...D.validateDefinition(ws.definition,ws.render).errors,...D.validateData(ws.definition,ws.data.values)];
+  // Removing an error above the tabs during pointerdown moves the target before click.
+  if(!continuity.defer('validation',showInputIssues))showInputIssues();
+ }
  if(ws.definition.calculations){
   const values=D.calculatedValues(ws.definition,formValues());
   for(const output of $$('[data-calculated]')){const path=output.dataset.calculated;output.textContent=D.display(dataField(path),D.get(values,path));}
@@ -379,7 +416,7 @@ function dataField(path){return D.fieldAt(ws.definition,D.schemaPath(path));}
 function dataAt(path){return D.get(formValues(),path);}
 function setData(path,value){const parts=path.split('.');let obj=formValues();for(let i=0;i<parts.length-1;i++){obj=obj[parts[i]];if(obj?._meta){obj._meta.modifiedBy=ws.actor;obj._meta.modifiedAt=D.now();}}obj[parts.at(-1)]=value;if(!['definition','rules'].includes(view)){ws.data.modifiedBy=ws.actor;ws.data.modifiedAt=D.now();}}
 function bindForm(){
- D.bindTreeInputs($('#app'),{fieldAt:dataField,valueAt:dataAt,onChange:(path,value)=>{if(D.equal(dataAt(path),value))return;const before=formSignature();mutate(()=>setData(path,value),false);errors=[];if(before!==formSignature())refreshInputForms();updateRequiredProgress();}});
+ D.bindTreeInputs($('#app'),{fieldAt:dataField,valueAt:dataAt,onChange:(path,value)=>{if(D.equal(dataAt(path),value))return;const before=formSignature();mutate(()=>setData(path,value),false);if(before!==formSignature())refreshInputForms();updateRequiredProgress();}});
  $$('[data-input]:not([data-type="TreeEnum"])').forEach(el=>{const save=async()=>{const path=el.dataset.input,type=el.dataset.type;let v;
  if(['File','Image'].includes(type)){const file=el.files[0];if(!file)return;if(file.size>10*1024*1024){notify('添付ファイルは1件10MB以内にしてください');el.value='';return;}if(type==='Image'&&!['image/png','image/jpeg','image/gif','image/webp'].includes(file.type)){notify('PNG/JPEG/GIF/WebP画像を指定してください');return;}const content=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.readAsDataURL(file);});v={id:D.uid(),name:file.name,size:file.size,type:file.type,content};mutate(()=>setData(path,v));return;}
  if(type==='Union'){
@@ -393,16 +430,29 @@ function bindForm(){
   if(el.dataset.numberLabel){const field=dataField(path);if(!field)return;v=D.parseNumberInput(field,el.value);}
   else v=el.value===''?'':Number(el.value);
  }else if(type==='RichText')v=D.sanitize(el.innerHTML);else v=el.value;
- if(!D.equal(dataAt(path),v)){const before=formSignature();mutate(()=>setData(path,v),false);errors=[];if(before!==formSignature())refreshInputForms();updateRequiredProgress();}
+ if(!D.equal(dataAt(path),v)){const before=formSignature();mutate(()=>setData(path,v),false);if(before!==formSignature())refreshInputForms();updateRequiredProgress();}
  if(['Integer','Float'].includes(type)&&dataField(path)?.presentation){const f=dataField(path),message=D.numberInputError(f,v);el.setCustomValidity(message);el.setAttribute('aria-invalid',String(!!message));const hint=$$('[data-number-error]').find(x=>x.dataset.numberError===path);if(hint)hint.textContent=message;if(el.dataset.numberLabel)el.value=D.inputLabel(f,v);}
- };if(el.isContentEditable){el.onblur=save;el.onchange=save;}else {el.onchange=save;if(el.dataset.numberLabel)el.onblur=save;}if(['Integer','Float'].includes(el.dataset.type)&&dataField(el.dataset.input)?.presentation){const message=D.numberInputError(dataField(el.dataset.input),dataAt(el.dataset.input));el.setCustomValidity(message);el.setAttribute('aria-invalid',String(!!message));}});
+ };
+ // Persist ordinary text after a pause without moving the caret or ending IME conversion.
+ if(view==='form'&&['String','Text','RichText'].includes(el.dataset.type)&&!el.matches('select')){
+  let timer;
+  const cancel=()=>clearTimeout(timer);
+  const schedule=event=>{
+   cancel();
+   if(event.isComposing)return;
+   timer=setTimeout(()=>{if(el.isConnected&&document.activeElement===el)continuity.commitInput();},450);
+  };
+  el.oninput=el.oncompositionend=schedule;
+  el.oncompositionstart=cancel;
+ }
+ if(el.isContentEditable){el.onblur=save;el.onchange=save;}else {el.onchange=save;if(el.dataset.numberLabel)el.onblur=save;}if(['Integer','Float'].includes(el.dataset.type)&&dataField(el.dataset.input)?.presentation){const message=D.numberInputError(dataField(el.dataset.input),dataAt(el.dataset.input));el.setCustomValidity(message);el.setAttribute('aria-invalid',String(!!message));}});
  $$('[data-rich]').forEach(b=>{b.onmousedown=ev=>ev.preventDefault();b.onclick=()=>{const el=$$('[data-input]').find(x=>x.dataset.input===b.dataset.target);el.focus();document.execCommand(b.dataset.rich,false,null);};});
  $$('[data-remove-file]').forEach(b=>b.onclick=()=>mutate(()=>setData(b.dataset.removeFile,null)));
  $$('[data-row]').forEach(b=>continuity.bindRowAction(b,()=>{const path=b.dataset.path,f=dataField(path);if(!f)return;const op=b.dataset.row,rows=dataAt(path)||[],i=Number(b.dataset.index);if(['add','copy'].includes(op)&&f.maxItems!==undefined&&rows.length>=f.maxItems)return;if(op==='delete'&&rows.length<=(f.minItems||0))return;mutate(()=>{if(!Array.isArray(dataAt(path)))setData(path,rows);if(op==='add')rows.push(D.newRow(f,ws.actor,undefined,b.dataset.variant));if(op==='copy')rows.splice(i+1,0,D.newRow(f,ws.actor,rows[i]));if(op==='delete')rows.splice(i,1);if(op==='up'&&i>0)rows.splice(i-1,0,rows.splice(i,1)[0]);if(op==='down'&&i<rows.length-1)rows.splice(i+1,0,rows.splice(i,1)[0]);if(op==='sort')rows.sort((a,c)=>{const x=a[f.sortBy],y=c[f.sortBy],v=typeof x==='number'&&typeof y==='number'?x-y:String(x??'').localeCompare(String(y??''),'ja');return f.sortDirection==='desc'?-v:v;});setData(path,rows);});}));
 }
 function activeDocument(){return D.renderDocument(ws.render,(view==='render'?editorDocumentId:outputDocumentId)||ws.render.defaultDocumentId);}
 function activeDesign(){return D.ensureDesign(activeDocument());}
-function reconcileDocuments(){for(const document of ws.render.documents)D.ensureDesign(document);const ids=new Set(ws.render.documents.map(d=>d.id));if(!ids.has(editorDocumentId))editorDocumentId=ws.render.defaultDocumentId;const available=D.availableDocuments(ws.definition,ws.render,ws.data.values);if(!available.some(d=>d.id===outputDocumentId))outputDocumentId=available.find(d=>d.id===ws.render.defaultDocumentId)?.id||available[0]?.id||ws.render.defaultDocumentId;}
+function reconcileDocuments(){const ids=new Set(ws.render.documents.map(d=>d.id));if(!ids.has(editorDocumentId))editorDocumentId=ws.render.defaultDocumentId;const available=D.availableDocuments(ws.definition,ws.render,ws.data.values);if(!available.some(d=>d.id===outputDocumentId))outputDocumentId=available.find(d=>d.id===ws.render.defaultDocumentId)?.id||available[0]?.id||ws.render.defaultDocumentId;}
 function selectDocument(id){canvasController?.destroy?.();canvasController=null;canvasSelected=null;canvasRange=null;wordCellSelectionKey=null;if(view==='render')editorDocumentId=id;else outputDocumentId=id;render();}
 function documentOptions(selectedId,availableOnly=false){return options((availableOnly?D.availableDocuments(ws.definition,ws.render,ws.data.values):ws.render.documents).map(d=>({value:d.id,label:d.title+' · '+D.formatNames[d.outputFormat]+(d.id===ws.render.defaultDocumentId?'（既定）':'')})),selectedId);}
 function documentManager(){return '<section class="document-manager panel" aria-label="出力書類の管理"><label>編集する書類<select id="editor-document">'+documentOptions(activeDocument().id)+'</select></label><div class="button-row"><button id="document-add">＋ 書類追加</button><details class="action-menu" data-menu="document-actions"><summary>書類の操作</summary><div class="action-menu-body"><button id="document-copy">複製</button><button id="document-condition">生成条件</button><button id="document-default" title="入力画面で最初に選ぶ書類にします" '+(activeDocument().id===ws.render.defaultDocumentId?'disabled':'')+'>既定にする</button><button id="document-delete" class="danger" '+(ws.render.documents.length===1?'disabled':'')+'>削除</button></div></details></div></section>';}
@@ -522,7 +572,7 @@ function wordToolbar(){
  const toggle=(key,label,title)=>'<button id="canvas-'+key+'" type="button" aria-label="'+title+'" title="'+title+'" aria-pressed="false" data-needs-selection>'+label+'</button>';
  const border=(key,label)=>'<button type="button" data-word-border="'+key+'">'+label+'</button>';
  return '<div id="canvas-tools" class="canvas-tools word-toolbar" role="region" aria-label="Word編集ツール"><div class="canvas-selection"><strong id="canvas-selection">本文をクリックして文章を入力</strong><button id="word-write" type="button">本文を書く</button><label>表示倍率<select id="canvas-zoom">'+options([50,75,100,125,150,200].map(n=>({value:String(n),label:n+'%'})),String(canvasZoom))+'</select></label></div>'+
- '<div class="word-toolbar-row" role="toolbar" aria-label="書式"><div class="word-tool-group" aria-label="編集履歴">'+cmd('undo','↶','元に戻す（Ctrl+Z）')+cmd('redo','↷','やり直す（Ctrl+Shift+Z）')+'</div><div class="word-tool-group"><select id="word-heading" aria-label="段落スタイル">'+options(D.wordStyleOptions(activeDesign()),'paragraph')+'</select><input id="canvas-font" list="word-fonts" aria-label="フォント" data-needs-selection><datalist id="word-fonts">'+['Yu Gothic','Meiryo','Arial','Times New Roman','Calibri'].map(f=>'<option value="'+f+'">').join('')+'</datalist><input id="canvas-font-size" type="number" min="1" max="96" aria-label="選択要素の文字サイズ" title="文字サイズ（pt）" data-needs-selection></div>'+
+ '<div class="word-toolbar-row" role="toolbar" aria-label="書式"><div class="word-tool-group" aria-label="編集履歴">'+cmd('undo','↶','本文の編集を元に戻す（Ctrl+Z）')+cmd('redo','↷','本文の編集をやり直す（Ctrl+Shift+Z）')+'</div><div class="word-tool-group"><select id="word-heading" aria-label="段落スタイル">'+options(D.wordStyleOptions(activeDesign()),'paragraph')+'</select><input id="canvas-font" list="word-fonts" aria-label="フォント" data-needs-selection><datalist id="word-fonts">'+['Yu Gothic','Meiryo','Arial','Times New Roman','Calibri'].map(f=>'<option value="'+f+'">').join('')+'</datalist><input id="canvas-font-size" type="number" min="1" max="96" aria-label="選択要素の文字サイズ" title="文字サイズ（pt）" data-needs-selection></div>'+
  '<div class="word-tool-group">'+toggle('bold','<b>B</b>','太字（Ctrl+B）')+toggle('italic','<i>I</i>','斜体（Ctrl+I）')+toggle('underline','<u>U</u>','下線（Ctrl+U）')+toggle('strike','<s>S</s>','取り消し線')+cmd('subscript','x<sub>2</sub>','下付き文字')+cmd('superscript','x<sup>2</sup>','上付き文字')+'</div><div class="word-tool-group"><label title="文字色">文字色<input id="canvas-color" type="color" aria-label="文字色" data-needs-selection></label><label title="文字の背景色">蛍光ペン<input id="canvas-fill" type="color" aria-label="文字の背景色" data-needs-selection></label><button id="canvas-clear-fill" data-needs-selection title="文字の背景を解除">背景なし</button>'+cmd('clear','書式解除','選択文字の書式を解除')+'</div></div>'+
  '<div class="word-toolbar-row" role="toolbar" aria-label="段落と挿入"><div class="word-tool-group">'+['left','center','right','justify'].map((a,i)=>'<button data-canvas-align="'+a+'" aria-pressed="false" data-needs-selection>'+['左揃え','中央','右揃え','両端揃え'][i]+'</button>').join('')+cmd('bulletList','• 箇条書き')+cmd('orderedList','1. 番号')+cmd('outdent','←','リストのインデントを減らす')+cmd('indent','→','リストのインデントを増やす')+cmd('pageBreak','改ページ')+'</div>'+D.wordParagraphTools()+'<details class="word-merge-tools ribbon-details"><summary>差し込み・制御</summary><div class="ribbon-popup"><div class="word-tool-group word-insertion"><select id="canvas-insert-field" aria-label="挿入項目"></select><select id="word-field-part" aria-label="項目の差込内容"><option value="value">入力値</option><option value="label">項目名</option></select><button id="canvas-insert" class="primary" disabled>カーソル位置に差し込む</button></div><div class="button-row"><button id="word-repeat-insert">繰り返し範囲</button><button id="word-condition-insert">条件付き範囲</button></div></div></details>'+
  '<details class="ribbon-details"><summary>表の操作</summary><div class="ribbon-popup word-table-insert"><strong id="word-table-size">表を挿入</strong><div class="word-table-grid" role="group" aria-label="表の行列数を選択">'+Array.from({length:48},(_,i)=>{const rows=Math.floor(i/8)+1,cols=i%8+1;return '<button type="button" data-word-grid="'+rows+','+cols+'" aria-label="'+rows+'行 '+cols+'列の表を挿入" title="'+rows+'行 '+cols+'列"></button>';}).join('')+'</div><div class="word-table-dimensions"><label>行<input id="word-table-rows" type="number" min="1" max="20" value="2"></label><label>列<input id="word-table-cols" type="number" min="1" max="20" value="2"></label><button data-word-command="table">表を挿入</button></div></div></details></div>'+
@@ -703,12 +753,12 @@ function openRuleEditor(targetId,scope=null){
   typeRulePreviewValues.set(definition.id,normalizeValues(definition.fields,typeRulePreviewValues.get(definition.id)));
   if(count)mutate(()=>{ws=copy;D.synchronizeTypes(ws,scope.typeId);},false,false);
  }else{
-  const created=!copy.definition.ruleGraph,graph=D.ensureRuleGraph(copy.definition);
+  const graph=D.ruleGraph(copy.definition);
   let positioned=0,nextPosition=Object.keys(graph.targetPositions||{}).length;
   for(const target of D.ruleTargets(copy).filter(t=>t.owner[t.property]))if(!graph.targetPositions?.[target.id]){
    (graph.targetPositions||={})[target.id]={x:1000,y:nextPosition++*190};positioned++;
   }
-  if(count||created||positioned)mutate(()=>{ws=copy;},false,false);
+  if(count||positioned)mutate(()=>{ws=copy;},false,false);
   if(targetId&&!D.ruleGraph(ws.definition).targetPositions?.[targetId])mutate(()=>{
    const positions=D.ensureRuleGraph(ws.definition).targetPositions||={};
    positions[targetId]={x:1000,y:Object.keys(positions).length*190};
@@ -758,28 +808,113 @@ function renderOutput(){const f=activeDocument().outputFormat||'html',d=activeDe
  $$('[data-block]').forEach(el=>el.onchange=()=>{const b=d.blocks.find(b=>b.id===el.dataset.block),key=el.dataset.property;mutate(()=>{const value=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?undefined:Number(el.value)):el.value;const parts=key.split('.');if(parts.length===2){b[parts[0]]=b[parts[0]]||{};b[parts[0]][parts[1]]=value;}else{b[key]=value;if(key==='text')delete b.content;}},false);});
  $$('[data-block-action]').forEach(el=>el.onclick=()=>{const i=d.blocks.findIndex(x=>x.id===el.dataset.id),op=el.dataset.blockAction;mutate(()=>{if(op==='delete')d.blocks.splice(i,1);else{const j=i+(op==='up'?-1:1);if(j>=0&&j<d.blocks.length)d.blocks.splice(j,0,d.blocks.splice(i,1)[0]);}});});
  $$('[data-block-rules]').forEach(el=>el.onclick=()=>openRuleEditor('target:'+activeDocument().id+':'+f+':'+el.dataset.blockRules+':when'));
- $$('[data-drag-block]').forEach(el=>{el.addEventListener('click',()=>selectCanvasBlock(el.dataset.dragBlock));el.ondragstart=ev=>{dragId=el.dataset.dragBlock;ev.dataTransfer.setData('text/plain',dragId);};el.ondragover=ev=>ev.preventDefault();el.ondrop=ev=>{ev.preventDefault();const a=d.blocks.findIndex(x=>x.id===dragId),b=d.blocks.findIndex(x=>x.id===el.dataset.dragBlock);if(a>=0&&b>=0)mutate(()=>{d.blocks.splice(b,0,d.blocks.splice(a,1)[0]);});};});bindCanvasTools();compactOutputWorkspace();mountWordImportActions();updatePreview();}
+ $$('[data-drag-block]').forEach(el=>{el.addEventListener('click',()=>selectCanvasBlock(el.dataset.dragBlock));el.ondragstart=ev=>{dragId=el.dataset.dragBlock;ev.dataTransfer.setData('text/plain',dragId);};el.ondragover=ev=>ev.preventDefault();el.ondrop=ev=>{ev.preventDefault();const a=d.blocks.findIndex(x=>x.id===dragId),b=d.blocks.findIndex(x=>x.id===el.dataset.dragBlock);if(a>=0&&b>=0)mutate(()=>{d.blocks.splice(b,0,d.blocks.splice(a,1)[0]);});};});bindCanvasTools();mountDocumentEditor();mountWordImportActions();updatePreview();}
 function blockHTML(b,i){const f=activeDocument().outputFormat||'html',s=D.settings({...activeDesign(),outputFormat:f}),title={heading:'見出し',text:'固定文章',rich:'文章・表',shape:'図形',field:'入力項目',table:'表・配列',pagebreak:f==='pptx'?'次のスライド':f==='xlsx'?'印刷の改ページ':'改ページ'}[b.type],attrs='data-block="'+b.id+'"';const input=(key,label,value,type='text',extra='')=>'<label>'+label+'<input '+attrs+' data-property="'+key+'" type="'+type+'" '+(type==='checkbox'?(value?'checked':''):'value="'+e(value??'')+'"')+' '+extra+'></label>';let content='';if(b.type==='shape')content='<label>図形<select '+attrs+' data-property="shape">'+options([{value:'rect',label:'四角形'},{value:'ellipse',label:'楕円'},{value:'line',label:'直線'}],b.shape)+'</select></label>';if(['field','table'].includes(b.type))content='<label>出力する項目'+fieldSelect(attrs+' data-property="field"',b.field)+'</label>'+input('showLabel','項目名を表示',b.showLabel!==false,'checkbox');if(['heading','text'].includes(b.type)&&!b.content)content='<textarea '+attrs+' data-property="text">'+e(b.text)+'</textarea>';if(b.type!=='pagebreak'){let layout='';if(f==='pptx')for(const [k,l] of [['slide','スライド番号'],['x','左から（cm）'],['y','上から（cm）'],['w','幅（cm）'],['h','高さ（cm）']])layout+=input('layout.'+k,l,b.layout?.[k],'number','min="'+(['x','y'].includes(k)?'0':'0.01')+'" step="'+(k==='slide'?'1':'0.1')+'" '+(k==='slide'?'max="500"':''));if(f==='xlsx')layout+=input('layout.cell','開始セル',b.layout?.cell||'A1')+input('layout.span','結合列数',b.layout?.span||1,'number','min="1" max="100"')+input('layout.rowSpan','結合行数',b.layout?.rowSpan||1,'number','min="1" max="100"')+input('layout.rowHeight','行高（pt）',b.layout?.rowHeight||s.rowHeight,'number','min="10" max="400"')+input('style.numberFormat','数値の表示形式',b.style?.numberFormat||'General');if(['html','pdf'].includes(f))layout+=input('cssClass','CSSクラス',b.cssClass);content+='<details><summary>'+(['xlsx','pptx'].includes(f)?'配置・書式':'書式')+'</summary><div class="property-grid">'+layout+input('style.fontSize','文字サイズ（pt）',b.style?.fontSize||(b.type==='heading'?22:s.fontSize),'number','min="1" max="96"')+input('style.color','文字色',b.style?.color||(b.type==='heading'?s.accent:s.color),'color')+input('style.fill','背景色',b.style?.fill||'#ffffff','color')+input('style.bold','太字',b.style?.bold??b.type==='heading','checkbox')+'<label>文字揃え<select '+attrs+' data-property="style.align">'+options([{value:'left',label:'左'},{value:'center',label:'中央'},{value:'right',label:'右'}],b.style?.align||'left')+'</select></label>'+(f==='docx'?input('style.spaceBefore','段落前（pt）',b.style?.spaceBefore||0,'number','min="0"')+input('style.spaceAfter','段落後（pt）',b.style?.spaceAfter??8,'number','min="0"'):'')+(b.type==='table'?input('style.headerFill','表見出しの背景',b.style?.headerFill||'#edf4f5','color')+(f!=='xlsx'?input('style.columnWidths','列幅の比率（カンマ区切り）',b.style?.columnWidths||''):''):'')+(['docx','xlsx'].includes(f)&&D.fieldAt(ws.definition,b.field)?.type==='Image'?input('style.imageWidth','画像最大幅（mm）',b.style?.imageWidth||100,'number','min="1"'):'')+'</div></details><details><summary>出力ルール</summary><p class="muted">'+e(b.when?(D.simpleCondition(ws.definition,b.when)?'条件付き出力':'複合条件付き出力'):'常に出力')+'</p><button type="button" class="small" data-block-rules="'+e(b.id)+'">ノードで条件を編集</button>'+(b.type==='field'?input('appendixAfter','この文字数を超えたら別添化',b.appendixAfter,'number','min="0"'):'')+(b.type==='table'?input('rowsPerPage',f==='pptx'?'1スライドの表に出す行数':'1つの表に出す行数',b.rowsPerPage,'number','min="1"'):'')+'</details>';}return '<article class="block-card" draggable="true" data-drag-block="'+b.id+'"><div class="block-card-head"><strong><span class="muted">'+String(i+1).padStart(2,'0')+'　</span>'+title+'</strong><div class="button-row"><button class="small" data-block-action="up" data-id="'+b.id+'" title="上へ">↑</button><button class="small" data-block-action="down" data-id="'+b.id+'" title="下へ">↓</button><button class="small danger" data-block-action="delete" data-id="'+b.id+'" title="削除">×</button></div></div>'+content+'</article>';}
-function renderForm(){const {total,filled}=requiredCounts();$('#app').innerHTML='<div class="intro"><div><h2>書類入力・出力</h2><p>'+e(ws.definition.description)+'</p></div><button id="validate" class="primary">入力を検証</button></div><div class="form-grid"><section class="panel"><div class="panel-head"><h3>書類への入力</h3><span class="badge" id="required-progress">'+filled+' / '+total+' 必須項目</span></div><div class="panel-body"><div class="progress-track"><span id="required-progress-bar" style="width:'+(total?filled/total*100:100)+'%"></span></div><details class="inline-guide" data-disclosure="input-guide"><summary>入力・保存について</summary><p class="muted">入力値は自動保存されます。共有するときは「保存・読込」から入力データを保存します。</p></details>'+'<div id="input-issues">'+issueList(errors)+'</div>'+inputFormsHTML()+'</div></section><section class="panel sticky"><div class="panel-head"><h3>書類プレビュー</h3><div class="export-bar"><label class="output-document-label">出力する書類<select id="output-document">'+documentOptions(activeDocument().id,true)+'</select></label><span class="badge" id="output-format">'+D.formatNames[activeDocument().outputFormat||'html']+'</span><button id="export-document" class="primary">出力</button></div></div><div class="paper-frame"><iframe id="document-preview" class="paper" title="書類プレビュー" sandbox=""></iframe></div><div class="panel-note">出力形式は書類出力定義で設定します。PDFはブラウザの印刷画面で保存します。</div></section></div>';$('#validate').onclick=()=>{errors=[...D.validateDefinition(ws.definition,ws.render).errors,...D.validateData(ws.definition,ws.data.values)];$('#input-issues').innerHTML=issueList(errors);D.mountInputErrors($('#app'));notify(errors.length?errors.length+'件の確認項目があります':'入力内容に問題はありません');};$('#export-document').onclick=exportDocument;$('#output-document').onchange=ev=>selectDocument(ev.target.value);bindForm();updatePreview();}
+function renderForm(){
+ const {total,filled}=requiredCounts();
+ $('#app').innerHTML=`
+  <div class="form-grid">
+   <section class="panel entry-panel" aria-label="入力欄">
+    <div class="panel-head">
+     <h3>入力欄</h3>
+     <span id="required-progress">${filled} / ${total} 必須項目</span>
+     <div class="progress-track"><span id="required-progress-bar" style="width:${total?filled/total*100:100}%"></span></div>
+    </div>
+    <div class="panel-body">
+     ${ws.definition.description?'<p class="muted input-description">'+e(ws.definition.description)+'</p>':''}
+     <div id="input-issues" role="status">${issueList(errors)}</div>
+     ${inputFormsHTML()}
+    </div>
+   </section>
+   <section class="panel sticky proof-panel" aria-label="出力する書類">
+    <div class="panel-head">
+     <h3>プレビュー</h3>
+     <select id="output-document" aria-label="出力する書類"></select>
+     <span class="badge" id="output-format"></span>
+    </div>
+    <div class="paper-frame"><iframe id="document-preview" class="paper" title="書類プレビュー" sandbox=""></iframe></div>
+    <div class="panel-note proof-status">
+     <span>改ページや折り返しは出力した書類でご確認ください。</span>
+     <label>表示倍率<select id="proof-zoom">${[60,75,90,100,110,125,150,200].map(n=>'<option value="'+n+'">'+n+'%</option>').join('')}</select></label>
+    </div>
+   </section>
+  </div>`;
+ if($('#empty-add-field'))$('#empty-add-field').onclick=()=>$('[data-view=definition]').click();
+ $('#output-document').onchange=event=>selectDocument(event.target.value);
+ $('#proof-zoom').value=String(proofZoom);
+ $('#proof-zoom').onchange=event=>{proofZoom=Number(event.target.value);scaleProof();};
+ scaleProof();bindForm();
+}
+let proofZoom=100;
+function scaleProof(){
+ const frame=$('#document-preview');
+ frame.style.transform='scale('+(proofZoom/100)+')';
+ frame.style.transformOrigin='0 0';
+ frame.style.width=frame.style.height=(10000/proofZoom)+'%';
+}
+function checkInput(){
+ errors=[...D.validateDefinition(ws.definition,ws.render).errors,...D.validateData(ws.definition,ws.data.values)];
+ showInputIssues(true);
+ if(!errors.length)notify('入力内容に問題はありません');
+}
+function showInputIssues(reveal=false){
+ const issues=$('#input-issues');
+ if(!issues)return;
+ issues.innerHTML=issueList(errors);
+ D.mountInputErrors($('#app'));
+ const next=$('#next-issue');
+ if(next){next.hidden=!errors.length;next.textContent='要確認 '+errors.length+'件';}
+ if(reveal&&errors.length){
+  if($('.form-grid').dataset.panes==='proof')$('#show-entry').click();
+  issues.closest('.panel-body').scrollTop=0;
+  const first=issues.querySelector('button');
+  if(first)first.focus({preventScroll:true});
+ }
+}
 function wordImportReportHTML(report){report=report&&typeof report==='object'?report:{};report={sourceName:typeof report.sourceName==='string'?report.sourceName:'取り込んだWord',paragraphs:Number.isSafeInteger(report.paragraphs)?report.paragraphs:0,tables:Number.isSafeInteger(report.tables)?report.tables:0,warnings:Array.isArray(report.warnings)?report.warnings.filter(w=>w&&typeof w.message==='string').slice(0,100):[]};return '<p>'+e(report.sourceName)+' ／ '+report.paragraphs+'段落・'+report.tables+'表</p>'+(report.warnings.length?'<div class="notice warn"><strong>取り込み時の注意点</strong><ul>'+report.warnings.map(w=>'<li>'+e(w.message)+(w.count>1?'（'+w.count+'箇所）':'')+'</li>').join('')+'</ul></div>':'<p class="notice">対応範囲外の要素は検出されませんでした。</p>')+'<p class="muted">取り込み後はWord出力でも配置・改ページを確認してください。元のDOCXファイルは変更しません。</p>';}
-function mountWordImportActions(){const actions=$('.word-file-actions')||$('.output-controls>.panel-head .button-row');if(!actions)return;const button=document.createElement('button');button.id='word-import-open';button.textContent='Word様式を取り込む';button.onclick=openWordImport;actions.prepend(button);if(activeDocument().wordImport){const report=document.createElement('button');report.id='word-import-report';report.textContent='取り込み結果';report.onclick=()=>openModal('Wordの取り込み結果',wordImportReportHTML(activeDocument().wordImport));actions.append(report);}}
-function openWordImport(){
- if(userMode)return;let prepared=null,request=0;
+function mountWordImportActions(){const actions=$('.word-file-actions')||$('.document-manager .action-menu-body');if(!actions)return;const button=document.createElement('button');button.id='word-import-open';button.textContent='Word様式を取り込む';button.onclick=openWordImport;actions.prepend(button);if(activeDocument().wordImport){const report=document.createElement('button');report.id='word-import-report';report.textContent='取り込み結果';report.onclick=()=>openModal('Wordの取り込み結果',wordImportReportHTML(activeDocument().wordImport));actions.append(report);}}
+function openWordImport({standalone=false}={}){
+ if(userMode&&!standalone)return;let prepared=null,request=0;
  openModal('Word様式を取り込む','<p>既存のWord文書を、新しい出力書類として追加します。文章・表・基本書式を編集し、入力項目を差し込めます。</p><label>Word文書（.docx、20MBまで）<input id="word-import-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label><p class="muted">画像・図形・複雑なレイアウトなど、対応していない内容は取り込み前にお知らせします。.doc・.docmはWordで.docxへ保存してください。</p><div id="word-import-status" role="status" aria-live="polite"></div><div id="word-import-details"></div><label>追加する書類名<input id="word-import-title" maxlength="100" disabled></label><div class="button-row"><button id="word-import-apply" class="primary" disabled>出力書類として追加</button><button id="word-import-cancel">キャンセル</button></div>');
+ if(standalone){
+  $('#modal-body p').textContent='文書を確認してから、新しい書類として開きます。';
+  $('#word-import-apply').textContent='新しい書類として開く';
+ }
  const input=$('#word-import-file'),apply=$('#word-import-apply'),title=$('#word-import-title'),status=$('#word-import-status'),details=$('#word-import-details');
  $('#word-import-cancel').onclick=()=>$('#modal').close();
  input.onchange=async()=>{const token=++request;prepared=null;apply.disabled=true;title.disabled=true;details.replaceChildren();const file=input.files[0];if(!file){status.textContent='';return;}status.setAttribute('role','status');status.textContent='Word文書を読み込んでいます…';try{const result=await D.importDOCX(file);if(token!==request||!input.isConnected||!$('#modal').open)return;prepared=result;title.value=result.document.title;title.disabled=false;details.innerHTML=wordImportReportHTML(result.report)+'<details><summary>取り込む本文を確認</summary><pre class="word-import-text">'+e(D.richSourceText(result.document.designs.docx.blocks[0].content).slice(0,8000))+'</pre></details>';status.textContent='取り込み内容を確認してから追加してください。';apply.disabled=false;}catch(err){if(token===request&&input.isConnected){status.textContent=err.message;status.setAttribute('role','alert');}}};
- apply.onclick=async()=>{if(!prepared)return;const name=title.value.trim();if(!name){title.focus();notify('書類名を入力してください');return;}apply.disabled=true;try{const imported=D.clone(prepared.document);imported.title=name;const candidate=D.clone(ws.render);candidate.documents.push(imported);const check=D.validateDefinition(ws.definition,candidate);if(check.errors.length)throw Error(check.errors[0].message||'出力定義を確認してください');await writeStore('backup',ws);mutate(()=>{ws.render.documents.push(imported);editorDocumentId=imported.id;canvasSelected=null;canvasRange=null;view='render';editorView='render';errors=[];});$('#modal').close();notify('Word様式を新しい出力書類として追加しました');}catch(err){apply.disabled=false;report(err);}};
+ apply.onclick=async()=>{if(!prepared)return;const name=title.value.trim();if(!name){title.focus();notify('書類名を入力してください');return;}apply.disabled=true;try{const imported=D.clone(prepared.document);imported.title=name;
+  if(standalone){
+   const next=D.createWorkspace(name,ws.actor);
+   next.render.documents=[imported];next.render.defaultDocumentId=imported.id;
+   next.history[0].state=D.state(next);
+   validateIncoming(next);
+   await switchCase(next,'render');return;
+  }
+  const candidate=D.clone(ws.render);candidate.documents.push(imported);const check=D.validateDefinition(ws.definition,candidate);if(check.errors.length)throw Error(check.errors[0].message||'出力定義を確認してください');await writeStore('backup',ws);mutate(()=>{ws.render.documents.push(imported);editorDocumentId=imported.id;canvasSelected=null;canvasRange=null;view='render';editorView='render';errors=[];});$('#modal').close();notify('Word様式を新しい出力書類として追加しました');}catch(err){apply.disabled=false;report(err);}};
 }
 function releasePreview(){if(previewURL){URL.revokeObjectURL(previewURL);previewURL=null;}}
 window.addEventListener('pagehide',releasePreview);
+function showProof(frame,html){
+ releasePreview();
+ previewURL=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+ // A sandboxed file:// frame can keep displaying its previous blob after a rapid switch.
+ // Give the new proof its own navigation, preserving the sandbox, title and zoom.
+ const next=frame.cloneNode(false);
+ next.src=previewURL;
+ frame.replaceWith(next);
+}
 function updatePreview(options={}){
  if(continuity.defer('preview',()=>updatePreview(options)))return;const editing=continuity.capture(),wordTab=wordWorkspaceUI?.tab?.();
- reconcileDocuments();const frame=$('#document-preview');if(!frame)return;if(view==='form'){const available=D.availableDocuments(ws.definition,ws.render,ws.data.values);$('#output-document').innerHTML=documentOptions(activeDocument().id,true);$('#output-document').disabled=!available.length;$('#export-document').disabled=!available.length;$('#output-format').textContent=available.length?D.formatNames[activeDocument().outputFormat||'html']:'対象なし';if(!available.length){releasePreview();previewURL=URL.createObjectURL(new Blob(['<!doctype html><meta charset="utf-8"><p>生成条件に一致する書類がありません。</p>'],{type:'text/html;charset=utf-8'}));frame.src=previewURL;return;}}
+ reconcileDocuments();const frame=$('#document-preview');if(!frame)return;if(view==='form'){const available=D.availableDocuments(ws.definition,ws.render,ws.data.values);$('#output-document').innerHTML=documentOptions(activeDocument().id,true);$('#output-document').disabled=!available.length;$('#export-document').disabled=!available.length;const format=activeDocument().outputFormat||'html';
+ $('#output-format').textContent=available.length?D.formatNames[format]:'対象なし';
+ $('#export-document').textContent=available.length?(format==='pdf'?'印刷・PDF':D.formatNames[format]+'を出力'):'出力';
+ if(!available.length){showProof(frame,'<!doctype html><meta charset="utf-8"><p>生成条件に一致する書類がありません。</p>');return;}}
  const f=activeDocument().outputFormat||'html',restoreFocus=document.activeElement===frame,scroller=frame.querySelector('.jss_content')||frame,scrollTop=scroller.scrollTop,scrollLeft=scroller.scrollLeft;
  const wordSelection=canvasController?.capture?.();
- canvasController?.destroy?.();canvasController=null;releasePreview();
- if(frame.tagName==='IFRAME'){let html;try{html=D.previewHTML(ws.definition,activeDocument(),ws.data.values);}catch(err){html='<p>'+e(err.message)+'</p>';}previewURL=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));frame.src=previewURL;return;}
+ canvasController?.destroy?.();canvasController=null;
+ if(frame.tagName==='IFRAME'){let html;try{html=D.previewHTML(ws.definition,activeDocument(),ws.data.values);}catch(err){html='<p>'+e(err.message)+'</p>';}showProof(frame,html);return;}
+ releasePreview();
  const config={definition:ws.definition,values:ws.data.values,format:f,design:activeDesign(),selectedId:canvasSelected,range:canvasRange,restoreFocus,zoom:f==='docx'?wordZoom:canvasZoom,snap:canvasSnap,initialScroll:options.scrollToSelection?null:{top:scrollTop,left:scrollLeft},onViewport:()=>updatePreview({scrollToSelection:true}),onSelect:id=>selectCanvasBlock(id,true),onPart:part=>{canvasPart=part;syncCanvasTools();},onChange:canvasChange,onRange:range=>{canvasRange=range;syncCanvasTools();},onCommand:canvasCommand,onSelectionStyle:syncCanvasTools,onWordControl:()=>openWordControl(),onInvalid:message=>{const error=$('#word-row-repeat-error');if(error)error.textContent=message;notify(message);}};
  try{
   if(f==='xlsx')canvasController=D.attachSpreadsheet(frame,config);
@@ -788,8 +923,28 @@ function updatePreview(options={}){
   frame.scrollTop=scrollTop;frame.scrollLeft=scrollLeft;canvasController?.restore?.(wordSelection);wordWorkspaceUI?.restoreTab?.(wordTab);continuity.restore(editing);syncCanvasTools();
  }catch(err){if(err.code==='WORD_EDITOR_DEPENDENCY'){const main=frame.shadowRoot?.querySelector('main')||frame;main.innerHTML='<section class="notice error" role="alert" style="border:1px solid #f0ccc8;background:#fff2f0;color:#a84944;padding:16px;white-space:pre-wrap;font:14px/1.8 sans-serif">'+e(err.message)+'</section>';syncCanvasTools();notify(err.message);}else report(err);}
 }
-async function exportDocument(){if(!D.canGenerate(ws.definition,activeDocument(),ws.data.values)){notify('この書類の生成条件が成立していません');return;}const document=D.clone(activeDocument()),values=D.clone(ws.data.values),format=document.outputFormat||'html';errors=[...D.validateDefinition(ws.definition,ws.render).errors,...D.validateData(ws.definition,ws.data.values)];if(errors.length){render();notify('出力する前に入力・定義のエラーを修正してください');return;}if(format==='pdf'){const popup=window.open('','_blank');if(!popup){notify('印刷画面を開くため、ポップアップを許可してください');return;}let printed=false;const print=()=>{if(!printed){printed=true;popup.print();}};popup.document.write(D.renderHTML(ws.definition,D.designFor(activeDocument()),ws.data.values));popup.document.close();popup.onload=print;setTimeout(()=>{if(popup.document.readyState==='complete')print();},600);return;}const button=$('#export-document')||$('#design-export'),label=button.textContent;button.disabled=true;button.textContent='生成中…';try{const blob=format==='html'?new Blob([D.renderHTML(ws.definition,D.designFor(document),values)],{type:'text/html;charset=utf-8'}):await D[{docx:'word',xlsx:'excel',pptx:'pptx'}[format]](ws.definition,document,values);D.download(blob,(document.title||ws.definition.title).replace(/[\\/:*?"<>|]/g,'_')+'.'+format);notify('成果物を生成しました');}catch(err){report(err);}finally{if(button.isConnected){button.disabled=false;button.textContent=label;}}}
-function renderHelp(){$('#app').innerHTML='<div class="intro"><div><h2>使い方</h2><p>要件定義で入力項目を設定し、出力定義で成果物の構成を設定します。入力フォームでデータを入力・保存します。</p></div></div><div class="help-grid">'+[['01','型を定義','和暦年度・和暦年の標準型を使うか、構造・入力規則・表示設定を再利用できる型として登録します。型の変更は同じ書式内の使用箇所に反映され、書式全体のUndo・履歴で管理します。'],['02','要件を定義','文字列・数値・選択肢・日付・添付・画像・オブジェクト・配列・表から項目を作ります。必須条件や範囲も画面で指定します。'],['03','条件を設計','入力値や固定値を比較し、AND・OR・NOTで組み合わせて表示・必須・書類生成の条件へ接続します。ノード名の検索とミニマップから移動できます。'],['04','出力を設計','出力形式を選び、Wordのページ・段落、Excelのセル、PowerPointのスライド、HTMLのCSSを設定します。形式ごとのデザインを保存できます。'],['05','入力・書類作成','入力者は定義済みのフォームに入力します。検証してHTML・Word・Excel・PPTXを出力。PDFはブラウザで印刷して保存します。']].map(([n,t,p])=>'<section class="panel help-step"><div class="step-number">'+n+'</div><h2>'+t+'</h2><p class="muted">'+p+'</p></section>').join('')+'</div><section class="panel" style="margin-top:20px"><div class="panel-body"><h2>保存・共有と履歴</h2><p>Definition（要件）、Render Definition（出力）、Document Data（入力）の3種類をJSONで保存できます。「全体」は履歴と派生を含めて保存します。使用する型はDefinitionに同梱します。型だけをTypeLibraryとして保存し、別の書式へコピーすることもできます。JSON + gzipにも対応します。</p><p>「履歴・派生」で状態を記録し、提出版から修正版を派生させ、項目ごとの差分を確認できます。マージは共通の親状態から比較し、別々の変更を統合します。競合した項目は画面で選択・編集します。</p><div class="notice">他の人の修正版を統合するときは、同じ全体ファイルから派生させて編集し、それぞれ「全体」を保存。「履歴・派生 → 修正版を取込」で読み込みます。</div><h3>動作環境</h3><p class="muted">現行のMicrosoft Edge / Chromeを想定。ローカルファイル、HTTP静的ページ、SharePoint Classicのドキュメントライブラリで使用する構成です。ライブラリを同梱しており、実行時の外部接続はありません。IEモードは対象外です。SharePoint上ではスクリプト実行の許可が必要です。</p><p class="muted">入力者画面は操作を絞るための表示モードです。権限管理は配置先で行ってください。全体ファイルには添付と全履歴も含まれます。</p><div class="button-row"><button id="demo-reset">サンプルを新しく作る</button></div></div></section>';if(userMode)$('#demo-reset').remove();else $('#demo-reset').onclick=()=>{openModal('新しいサンプル','<p>現在の内容を新しいサンプルに置き換えます。必要な場合は先に全体JSONを保存してください。</p><button id="reset-confirm" class="primary">置き換える</button>');$('#reset-confirm').onclick=()=>{mutate(()=>{ws=D.sample();selected=null;});$('#modal').close();};};}
+async function exportDocument(){if(!D.canGenerate(ws.definition,activeDocument(),ws.data.values)){notify('この書類の生成条件が成立していません');return;}const document=D.clone(activeDocument()),values=D.clone(ws.data.values),format=document.outputFormat||'html';errors=[...D.validateDefinition(ws.definition,ws.render).errors,...D.validateData(ws.definition,ws.data.values)];if(errors.length){
+  if(view==='render'){outputDocumentId=activeDocument().id;view='form';render();}
+  showInputIssues(true);notify('出力前に確認が必要な箇所があります');return;
+ }if(format==='pdf'){const popup=window.open('','_blank');if(!popup){notify('印刷画面を開くため、ポップアップを許可してください');return;}let printed=false;const print=()=>{if(!printed){printed=true;popup.print();}};popup.document.write(D.renderHTML(ws.definition,D.designFor(activeDocument()),ws.data.values));popup.document.close();popup.onload=print;setTimeout(()=>{if(popup.document.readyState==='complete')print();},600);return;}const button=$('#export-document')||$('#design-export'),label=button.textContent;button.disabled=true;button.textContent='生成中…';try{const blob=format==='html'?new Blob([D.renderHTML(ws.definition,D.designFor(document),values)],{type:'text/html;charset=utf-8'}):await D[{docx:'word',xlsx:'excel',pptx:'pptx'}[format]](ws.definition,document,values);D.download(blob,(document.title||ws.definition.title).replace(/[\\/:*?"<>|]/g,'_')+'.'+format);notify('成果物を生成しました');}catch(err){report(err);}finally{if(button.isConnected){button.disabled=false;button.textContent=label;}}}
+function renderHelp(){
+ const tasks=userMode?[
+  ['配布された様式に入力する','ホームの「様式・案件を開く」で配布されたファイルを選び、案件名を付けます。同じ様式でもう一件作るには「新規案件」を使います。'],
+  ['入力する場所を探す','「入力・出力」で項目名を検索します。結果を選ぶと、別のタブにある入力欄にも移動できます。「入力を検証」で未入力や形式の誤りを確認できます。'],
+  ['提出する','Ctrl＋S で今回の入力値と添付を提出用の JSON に保存します。完成した書類が必要な場合は、プレビューで書類を選び、画面右上の出力ボタンを押します。']
+ ]:[
+  ['書類を作る','ホームで文書・表・スライドのいずれかを選びます。既存の Word 文書から始めるには「Word文書を取り込む」を選びます。作業中の案件に追加するときは「ファイル」から取り込みます。'],
+  ['繰り返し使う入力欄を作る','「入力項目」の「項目追加」で名前と入力形式を指定します。「タブ・グループ」で配置を決め、画面下で反映します。共通の入力形式は「型」に登録できます。表示・必須・出力の条件は「条件」で設定できます。'],
+  ['Word の本文に差し込む','「書類」でカーソルを置き、「差し込み」を開きます。項目を選んで挿入し、「入力・出力」で実際の入力値と結果を確認します。繰り返す表や段落は「くり返し・条件」で指定します。'],
+  ['様式を配布する','入力項目・型・条件の未反映の変更を各画面で確認します。「ファイル」の「様式を配布」で入力者向けのファイルを作成できます。テンプレート本文に直接書いた内容は残るので配布前に確認してください。'],
+  ['編集を引き継ぐ','Ctrl＋S で履歴・派生・過去の添付も含む全体ファイルを保存します。修正版を統合するには、同じ全体ファイルから編集し、「履歴」で修正版を取り込みます。提出用データは入力者画面で保存できます。']
+ ];
+ $('#app').innerHTML='<article class="help-content"><h2>使い方</h2>'+
+ tasks.map(([title,text])=>'<section><h3>'+title+'</h3><p>'+text+'</p></section>').join('')+
+ '<section><h3>キーボード操作</h3><dl>'+
+ [['Alt＋Q','操作を検索。上下キーで選び、Enter で実行'],['Ctrl＋O','ファイルを開く'],['Ctrl＋Shift＋S','名前と保存形式を選ぶ'],['Ctrl＋Z ／ Ctrl＋Y','元に戻す ／ やり直す'],['F6 ／ Shift＋F6','次の領域へ ／ 前の領域へ'],['Esc','検索やダイアログを閉じる']].map(([key,action])=>'<dt>'+key+'</dt><dd>'+action+'</dd>').join('')+
+ '</dl></section><section><h3>保存先と動作環境</h3><p>自動保存先はこのブラウザです。別の端末で開くときや、ブラウザのデータを消す前にはファイルを保存してください。全体ファイルには過去の入力や添付も入ります。</p><p>通常の Edge または Chrome で利用してください。IE モードは対象外です。入力者画面と編集者画面は表示の切り替えです。閲覧・編集の権限は配置先で管理してください。</p><button id="demo-reset">サンプルを新しく作る</button></section></article>';
+ if(userMode)$('#demo-reset').remove();else $('#demo-reset').onclick=()=>{openModal('新しいサンプル','<p>現在の内容を新しいサンプルに置き換えます。必要な場合は先に全体JSONを保存してください。</p><button id="reset-confirm" class="primary">置き換える</button>');$('#reset-confirm').onclick=()=>{mutate(()=>{ws=D.sample();selected=null;});$('#modal').close();};};}
 function captureDefinitionUI(){
  const builder=$('.builder[data-definition-id]');if(view!=='definition'||!builder)return null;
  const properties=builder.querySelector('[data-definition-scroll="properties"]'),active=document.activeElement;
@@ -819,29 +974,53 @@ document.addEventListener('keydown',ev=>{if(ev.key==='Escape'){const menu=$('det
 document.addEventListener('pointerdown',ev=>{if(!ev.target.closest?.('.word-toolbar,.word-task-panel,.word-document-bar,.field-picker-dialog,.field-picker-inline,.pane-resizer'))canvasController?.releaseSelection?.();},true);
 document.addEventListener('focusin',ev=>{if(!ev.target.closest?.('.word-toolbar,.word-task-panel,.word-document-bar,.field-picker-dialog,.field-picker-inline,.pane-resizer'))canvasController?.releaseSelection?.();});
 document.addEventListener('focusin',ev=>{for(const menu of $$('details.action-menu[open]'))if(!menu.contains(ev.target))menu.open=false;});
-function compactOutputWorkspace(){
+function mountDocumentEditor(){
  const grid=$('.render-grid'),stage=grid.querySelector(':scope > .sticky'),inspector=$('.design-inspector'),tools=$('#canvas-tools'),paper=stage.querySelector('.paper-frame'),head=stage.querySelector('.panel-head'),note=stage.querySelector('.panel-note');
  const controls=document.createElement('section');controls.className='panel output-controls';
+ const format=activeDocument().outputFormat;
+ if(format!=='docx'){
+  const bar=document.createElement('div');bar.className='output-command-bar';
+  const manager=$('.document-manager'),choices=$('.format-choices'),actions=head.querySelector('.button-row');
+  manager.classList.remove('panel');
+  $('#design-export').textContent=format==='pdf'?'印刷・PDF':D.formatNames[format]+'を出力';
+  bar.append(manager,choices,actions);grid.before(bar);
+  if(tools&&format==='html'){
+   const disclosure=document.createElement('details');disclosure.className='html-format-tools';
+   disclosure.dataset.disclosure='html-format-tools';
+   disclosure.innerHTML='<summary>選択要素の書式・配置</summary>';
+   disclosure.append(tools);controls.append(disclosure);
+  }else if(tools)controls.append(tools);
+  controls.append(inspector);
+  const guide=document.createElement('details');guide.className='output-guide';guide.innerHTML='<summary>出力について</summary>';
+  guide.append(note);controls.append(guide);
+  stage.classList.add('output-stage');
+  const formula=tools?.querySelector('.sheet-formula-bar');
+  if(formula)stage.replaceChildren(formula,paper);else stage.replaceChildren(paper);
+  grid.replaceChildren(controls,stage);
+  return;
+ }
  const files=document.createElement('details');files.className='output-document-settings';files.dataset.disclosure='output-document-settings';const summary=document.createElement('summary');summary.textContent='書類の切替・管理';files.append(summary,$('.document-manager'));
- controls.append(head,$('.format-choices'),files);if(tools){if(activeDocument().outputFormat==='html'){const details=document.createElement('details');details.className='html-format-tools';details.dataset.disclosure='html-format-tools';details.innerHTML='<summary>選択要素の書式・配置</summary>';details.append(tools);controls.append(details);}else controls.append(tools);}controls.append(inspector);
- if(note){const guide=document.createElement('details'),label=document.createElement('summary');guide.className='output-guide';label.textContent='出力について';guide.append(label,note);controls.append(guide);}
- stage.replaceChildren(paper);stage.classList.add('output-stage');grid.replaceChildren(controls,stage);if(activeDocument().outputFormat==='docx'){
+ controls.append(head,$('.format-choices'),files,tools,inspector);
+ stage.replaceChildren(paper);stage.classList.add('output-stage');grid.replaceChildren(controls,stage);
   grid.classList.add('word-workbench');
   wordWorkspaceUI=D.mountWordWorkspace({createField:createWordField,setInspectorOpen:value=>{designPropertiesOpen=value;$('.native-format').dataset.inspector=String(value);},documentId:()=>activeDocument().id,definition:()=>ws.definition,design:activeDesign,controller:()=>canvasController,zoom:()=>wordZoom,notify,preview:()=>D.previewHTML(ws.definition,activeDocument(),ws.data.values),changeSettings:patch=>mutate(()=>{const d=activeDesign();d.settings={...d.settings,...patch};},false)});
   $('#word-binding-definition').onclick=()=>{rememberOrigin();const path=$('#canvas-insert-field').value,f=D.fieldAt(ws.definition,path)||D.fieldAt(ws.definition,path.replace(/\.value$/,''));if(f){selected=f.id;expandDefinitionParents(selected);}D.setTaskPane(ws.definition.id,'definition','edit');view=editorView='definition';render();};syncWordInsertion();
   $('#canvas-zoom').onchange=ev=>{wordZoom=Number(ev.target.value);updatePreview();};
- }
 }
 function compactWorkHeader(){
  const intro=$('#app > .intro');if(!intro)return;
  if(view==='rules'){const actions=intro.querySelector('.button-row');actions.classList.add('rule-actions');$('.rule-palette .panel-head').append($('#rule-count'));$('.rule-palette .panel-body').prepend(actions,$('#rule-issues'));}
  if(view==='render')($('.word-file-actions')||$('.document-manager .action-menu-body'))?.append($('#sample-import'));
- if(view==='form'){$('.form-grid > .panel:first-child .panel-head').append($('#validate'));const description=document.createElement('p');description.className='muted input-description';description.textContent=ws.definition.description;if(description.textContent)$('.form-grid > .panel:first-child .panel-body').prepend(description);}
- if(view==='help'){intro.querySelector('h2')?.remove();return;}
+ if(view==='help')return;
  intro.remove();
 }
 // Blur/change handlers may request a render while the current DOM is being replaced.
-function render(){if(continuity.defer('render',render))return;prepareDefinitionWorkspace();if(view==='rules'&&typeRuleScope&&!typeRuleOwner(ws)){typeRuleScope=null;view=editorView='types';}const editing=continuity.capture(),wordTab=wordWorkspaceUI?.tab?.();if(rendering){renderAgain=true;return;}rendering=true;try{wordWorkspaceUI?.destroy();wordWorkspaceUI=null;paneLayout?.destroy();paneLayout=null;for(const el of $$('#app [data-disclosure]'))if(el.disclosureKey)disclosureState.set(el.disclosureKey,el.open);if(ruleCanvas)ruleViewport=ruleCanvas.capture();ruleAbort?.abort();ruleAbort=null;ruleMount++;ruleCanvas?.destroy();ruleCanvas=null;reconcileDocuments();const typeUI=D.captureTypeEditor($('#app')),definitionUI=captureDefinitionUI(),wordSelection=canvasController?.capture?.();canvasController?.destroy?.();canvasController=null;wordCellSelectionKey=null;releasePreview();updateHeader();if(userMode&&['types','definition','render','rules'].includes(view))view='form';$('#app').dataset.screen=view;$('#app').dataset.definitionId=view==='rules'&&typeRuleScope?rulesDefinition().id:ws.definition.id;$('#app').dataset.format=view==='render'?activeDocument().outputFormat:'';document.body.classList.toggle('word-authoring',view==='render'&&activeDocument().outputFormat==='docx');if(view==='types')renderTypes();else if(view==='definition')renderDefinition();else if(view==='rules')renderRules();else if(view==='render')renderOutput();else if(view==='form')renderForm();else renderHelp();compactWorkHeader();D.mountWorkbenchUI($('#app'),view,ws.definition);D.mountDefinitionEditorUI($('#app'),view,ws.definition,openTypeLibrary);D.mountTaskFlow($('#app'),view,view==='rules'&&typeRuleScope?rulesDefinition():ws.definition,{render,typeSelected,ruleSelected:selectedRuleId});mountFormNavigation();mountDefinitionDraftUI();D.mountWorkflowShell?.($('#app'),view,{back:relatedNavigation.at(-1)?.definition===ws.definition.id?returnToOrigin:null,context:view==='rules'&&typeRuleScope?typeRuleContextName(typeRuleOwner(ws)):null});if(view==='rules')renderRuleExplanation();paneLayout=D.mountPaneLayout($('#app'),view);restoreDisclosures();canvasController?.restore?.(wordSelection);wordWorkspaceUI?.restoreTab?.(wordTab);continuity.restore(editing);updateHeader();restoreDefinitionUI(definitionUI);D.restoreTypeEditor($('#app'),typeUI);continuity.restore(editing);}finally{rendering=false;if(renderAgain){renderAgain=false;queueMicrotask(render);}}}
+function render(){if(continuity.defer('render',render))return;prepareDefinitionWorkspace();if(view==='rules'&&typeRuleScope&&!typeRuleOwner(ws)){typeRuleScope=null;view=editorView='types';}const editing=continuity.capture(),wordTab=wordWorkspaceUI?.tab?.();if(rendering){renderAgain=true;return;}rendering=true;try{surfaceEvents?.abort();surfaceEvents=new AbortController();wordWorkspaceUI?.destroy();wordWorkspaceUI=null;paneLayout?.destroy();paneLayout=null;for(const el of $$('#app [data-disclosure]'))if(el.disclosureKey)disclosureState.set(el.disclosureKey,el.open);if(ruleCanvas)ruleViewport=ruleCanvas.capture();ruleAbort?.abort();ruleAbort=null;ruleMount++;ruleCanvas?.destroy();ruleCanvas=null;reconcileDocuments();const typeUI=D.captureTypeEditor($('#app')),definitionUI=captureDefinitionUI();
+ const currentPosition=canvasController?.capture?.();
+ if(currentPosition?.document)lastWordPosition={id:$('#editor-document')?.value,position:currentPosition};
+ const wordSelection=view==='render'&&activeDocument().outputFormat==='docx'&&lastWordPosition?.id===activeDocument().id?lastWordPosition.position:null;
+ canvasController?.destroy?.();canvasController=null;wordCellSelectionKey=null;releasePreview();updateHeader();if(userMode&&['types','definition','render','rules'].includes(view))view='form';$('#app').dataset.screen=view;$('#app').dataset.definitionId=view==='rules'&&typeRuleScope?rulesDefinition().id:ws.definition.id;$('#app').dataset.format=view==='render'?activeDocument().outputFormat:'';try{if(!userMode&&view!=='help')sessionStorage.setItem('docbench:editDocument',view==='render'?ws.id:'');}catch{}
+ document.body.classList.toggle('word-authoring',view==='render'&&activeDocument().outputFormat==='docx');if(view==='types')renderTypes();else if(view==='definition')renderDefinition();else if(view==='rules')renderRules();else if(view==='render')renderOutput();else if(view==='form')renderForm();else renderHelp();compactWorkHeader();D.mountWorkbenchUI($('#app'),view,ws.definition);D.mountDefinitionEditorUI($('#app'),view,ws.definition,openTypeLibrary);D.mountTaskFlow($('#app'),view,view==='rules'&&typeRuleScope?rulesDefinition():ws.definition,{render,typeSelected,ruleSelected:selectedRuleId});mountFormNavigation();mountDefinitionDraftUI();D.mountWorkflowShell($('#app'),view,{signal:surfaceEvents.signal,validate:checkInput,export:exportDocument,showIssues:()=>showInputIssues(true),back:relatedNavigation.at(-1)?.definition===ws.definition.id?returnToOrigin:null,context:view==='rules'&&typeRuleScope?typeRuleContextName(typeRuleOwner(ws)):null});if(view==='form'){updatePreview();showInputIssues();}if(view==='rules')renderRuleExplanation();paneLayout=D.mountPaneLayout($('#app'),view);restoreDisclosures();canvasController?.restore?.(wordSelection);wordWorkspaceUI?.restoreTab?.(wordTab);continuity.restore(editing);updateHeader();restoreDefinitionUI(definitionUI);D.restoreTypeEditor($('#app'),typeUI);continuity.restore(editing);}finally{rendering=false;if(renderAgain){renderAgain=false;queueMicrotask(render);}}}
 function normalizeValues(fs,old){return Object.fromEntries(fs.map(f=>{let v=old?.[f.key];if(v===undefined)v=D.defaultValue(f,ws.actor);else if(f.type==='Object')v=normalizeValues(f.fields||[],v);else if(f.type==='Union'){const branch=D.arrayVariant(f,v);if(branch)v=normalizeValues([branch],v);}else if(['Array','Table'].includes(f.type)&&Array.isArray(v)&&f.fields)v=v.map(r=>({...Object.fromEntries(Object.entries(r).filter(([k])=>k.startsWith('_'))),...(f.itemVariants&&!D.arrayVariant(f,r)?r:normalizeValues(f.itemVariants?D.rowFields(f,r):f.fields,r))}));return [f.key,v];}));}
 async function archivedCases(){
  const prefix='case-title:';
@@ -851,17 +1030,25 @@ async function archivedCases(){
   request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
  });
 }
-async function switchCase(next){
+async function switchCase(next,nextView='form'){
  requireWorkspace(next);
  clearTimeout(saveTimer);saveGeneration++;
- try{const previous=publishedWorkspace();await writeStore('case:'+previous.id,previous);await writeStore('current',next);}
+ try{
+  if(hasDocument){
+   const previous=publishedWorkspace();
+   await writeStore('case:'+previous.id,previous);
+   await writeStore('backup',previous);
+  }
+  await writeStore('current',next);
+ }
  catch(error){if(unsavedChanges)scheduleSave();throw error;}
  unsavedChanges=false;
  undo=[];redo=[];errors=[];relatedNavigation.length=0;definitionPreviewValues.clear();typeRulePreviewValues.clear();continuity.resetDrafts();
- selected=typeSelected=typeFieldSelected=selectedRuleId=typeRuleScope=editorDocumentId=outputDocumentId=canvasSelected=canvasRange=null;
- ws=publishedWs=next;draftScreen=null;view='form';userMode=true;
- const url=new URL(location.href);url.hash='';history.replaceState(null,'',url.href);
- $('#save-status').textContent='このブラウザに保存済み';$('#modal').close();render();
+ selected=typeSelected=typeFieldSelected=selectedRuleId=typeRuleScope=editorDocumentId=outputDocumentId=canvasSelected=canvasRange=lastWordPosition=null;
+ ws=publishedWs=next;draftScreen=null;view=nextView;userMode=view==='form';editorView=userMode?'definition':view;
+ hasDocument=true;publishedModal=false;$('#start').hidden=true;mobileSidebarOpen=false;updateSidebar();
+ const url=new URL(location.href);url.hash=userMode?'':'editor';history.replaceState(null,'',url.href);
+ $('#save-status').textContent='このブラウザに保存済み';$('#modal').close();render();focusDocument();
 }
 function openCaseStart(template){
  openModal('この様式で入力を始める','<p>'+e(template.definition.title)+'（出力書類 '+template.render.documents.length+' 件）</p><label>案件名<input id="case-name" maxlength="200"></label><p>作業中の案件は「保存した案件を開く」から再開できます。</p><button id="case-start" class="primary">この様式で入力を始める</button>');
@@ -882,7 +1069,20 @@ async function openCaseList(){
   }
  }catch(error){report(error);}
 }
-function openFiles(preselect='Workspace'){usePublishedWorkspace();publishedModal=true;const kinds=[{value:'Workspace',label:'編集を引き継ぐ全体ファイル（履歴・派生・添付を含む）'},...(!userMode?[{value:'TypeLibrary',label:'型ライブラリ'},{value:'Definition',label:'要件定義 / Definition'},{value:'RenderDefinition',label:'出力定義 / Render Definition'}]:[]),{value:'DocumentData',label:'提出用の入力データ（現在値・現在の添付）'}];if(userMode&&preselect==='Workspace')preselect='DocumentData';openModal('保存・読込','<div class="dialog-grid"><section><h3>保存する</h3><p class="muted">提出用には現在の入力値と添付を保存します。「全体」には過去の入力値と添付も含まれます。</p>'+(!userMode&&D.ruleGraph(ws.definition).nodes.length?'<p class="muted">条件グラフは要件定義に保存します。出力条件を変更した場合は「全体」を保存するか、要件定義と出力定義の両方を保存してください。</p>':'')+'<label>保存対象<select id="file-kind">'+options(kinds,preselect)+'</select></label><label class="check"><input id="gzip" type="checkbox">gzipで圧縮する（.json.gz）</label><div class="button-row"><button id="file-save" class="primary">JSONを保存</button><button id="json-show">JSONを表示</button></div><div id="json-content"></div></section><section><h3>読み込む</h3><p class="muted">定義・出力・入力・全体のJSONまたはgzipを読み込みます。</p><div class="file-drop"><input id="file-load" type="file" accept=".json,.gz,application/json,application/gzip"><p class="muted" style="margin:12px 0 0">ファイルの種類は内容から自動判定します。</p></div><details><summary>JSONを貼り付けて読み込む</summary><textarea id="json-paste" class="code-editor" placeholder="JSONを貼り付け"></textarea><button id="paste-load">読み込む</button></details><details><summary>自動バックアップから復元</summary><p class="muted">直近のスナップショット記録前・読込前の状態を復元します。</p><button id="restore-backup">バックアップを確認</button><button id="recovery-original-save" hidden>復旧前の原本をダウンロード</button></details></section></div>');
+function openFiles(preselect='Workspace',action=''){
+ const pending=userMode?[]:definitionDrafts.pending();
+ if(draftScreen){usePublishedWorkspace();publishedModal=true;}
+ const kinds=[{value:'Workspace',label:'編集を引き継ぐ全体ファイル（履歴・派生・添付を含む）'},...(!userMode?[{value:'TypeLibrary',label:'型ライブラリ'},{value:'Definition',label:'要件定義 / Definition'},{value:'RenderDefinition',label:'出力定義 / Render Definition'}]:[]),{value:'DocumentData',label:'提出用の入力データ（現在値・現在の添付）'}];if(userMode&&preselect==='Workspace')preselect='DocumentData';openModal('ファイル','<div class="dialog-grid file-grid"><section><h3>名前を付けて保存</h3><label>ファイル名<input id="file-name" maxlength="150"></label>'+(!userMode&&D.ruleGraph(ws.definition).nodes.length?'<p class="muted">条件グラフは要件定義に保存します。出力条件を変更した場合は「全体」を保存するか、要件定義と出力定義の両方を保存してください。</p>':'')+'<label>保存対象<select id="file-kind">'+options(kinds,preselect)+'</select></label><p id="file-explanation" role="status"></p><label class="check"><input id="gzip" type="checkbox">gzipで圧縮する（.json.gz）</label><div class="button-row"><button id="file-save" class="primary">JSONを保存</button><button id="json-show">JSONを表示</button></div><div id="json-content"></div></section><section><h3>開く</h3><p class="muted">DocBenchのファイル（.json / .json.gz）</p><div class="file-drop"><input id="file-load" type="file" accept=".json,.gz,application/json,application/gzip"><p class="muted" style="margin:12px 0 0">ファイルの種類は内容から自動判定します。</p></div><details><summary>JSONを貼り付けて読み込む</summary><textarea id="json-paste" class="code-editor" placeholder="JSONを貼り付け"></textarea><button id="paste-load">読み込む</button></details><details><summary>自動バックアップから復元</summary><p class="muted">直近のスナップショット記録前・読込前の状態を復元します。</p><button id="restore-backup">バックアップを確認</button><button id="recovery-original-save" hidden>復旧前の原本をダウンロード</button></details></section></div>');
+ if(pending.length){
+  const notice=document.createElement('div');notice.className='pending-notice';
+  notice.textContent='未反映の変更は保存ファイルや出力に含まれません。';
+  for(const key of pending){
+   const back=document.createElement('button');back.textContent=({definition:'入力項目',types:'型',rules:'条件'})[key]+'を確認';
+   back.onclick=()=>{$('#modal').close();publishedModal=false;$('[data-view="'+key+'"]').click();};
+   notice.append(back);
+  }
+  $('#modal-body').prepend(notice);
+ }
  const saveSection=$('#file-kind').closest('section'),loadSection=$('#file-load').closest('section');
  if(!userMode){
   const distribute=document.createElement('button');distribute.textContent='様式を配布';distribute.id='template-download';
@@ -897,9 +1097,20 @@ function openFiles(preselect='Workspace'){usePublishedWorkspace();publishedModal
  if(db){const request=db.transaction('workspaces').objectStore('workspaces').count('recovery-original');request.onsuccess=()=>{recoveryDownload.hidden=!request.result;};}
  else recoveryDownload.hidden=localStorage.getItem('docbench:recovery-original')===null;
  recoveryDownload.onclick=()=>downloadOriginal('recovery-original').catch(report);
- const updateSaveAction=()=>{$('#file-save').textContent=$('#file-kind').value==='DocumentData'?'提出用JSONを保存':'JSONを保存';$('#json-content').replaceChildren();};
+ const names={Workspace:'全体',TypeLibrary:'型',Definition:'入力項目',RenderDefinition:'出力定義',DocumentData:'提出用'};
+ const descriptions={Workspace:'編集用です。過去の入力値・添付、履歴、派生を含みます。',TypeLibrary:'ほかの書類でも使える登録型だけを保存します。',Definition:'入力項目・型・条件を保存します。入力値は含みません。',RenderDefinition:'書類のレイアウトを保存します。入力値は含みません。',DocumentData:'提出用です。現在の入力値・添付だけを保存します。'};
+ let automaticName='';
+ function updateSaveAction(){
+  const kind=$('#file-kind').value,name=$('#file-name');
+  if(!name.value||name.value===automaticName)name.value=automaticName=(ws.caseName||ws.definition.title)+'_'+names[kind];
+  $('#file-explanation').textContent=descriptions[kind];
+  $('#file-save').textContent=kind==='DocumentData'?'提出用JSONを保存':'JSONを保存';
+  $('#json-content').replaceChildren();
+ }
  $('#file-kind').onchange=updateSaveAction;updateSaveAction();
- $('#file-save').onclick=()=>{try{const kind=$('#file-kind').value,gzip=$('#gzip').checked;D.download(D.encodeJSON(D.envelope(publishedWorkspace(),kind),gzip),'docbench-'+kind.toLowerCase()+'.json'+(gzip?'.gz':''));notify('JSONを保存しました');}catch(err){report(err);}};
+ $('#file-save').onclick=()=>saveFile($('#file-kind').value,$('#file-name').value,$('#gzip').checked);
+ if(action==='open')$('#file-load').focus();
+ if(action==='save')$('#file-name').select();
  $('#json-show').onclick=()=>{try{$('#json-content').innerHTML='<textarea id="json-display" class="code-editor" readonly></textarea><button id="json-copy" class="small">コピー</button>';$('#json-display').value=JSON.stringify(D.envelope(publishedWorkspace(),$('#file-kind').value),null,2);$('#json-copy').onclick=()=>copyText($('#json-display'));}catch(err){report(err);}};
  if(!userMode){$('#modal-body .file-drop').insertAdjacentHTML('afterend','<button id="word-import-shortcut" type="button" style="margin:12px 0">Word様式（.docx）を取り込む</button>');$('#word-import-shortcut').onclick=openWordImport;}
  $('#file-load').onchange=async ev=>{try{if(ev.target.files[0])confirmImport(await D.decodeJSON(ev.target.files[0]));}catch(err){report(err);}};$('#paste-load').onclick=()=>{try{confirmImport(D.assertImport(JSON.parse($('#json-paste').value)));}catch(err){report(err);}};
@@ -923,6 +1134,18 @@ function openReference(kind){
 $('#definition-json-open').onclick=()=>openReference('definition');
 $('#specification-open').onclick=()=>openReference('specification');
 $('#files-open').onclick=()=>openFiles();
+function saveFile(kind,name,gzip=false){
+ try{
+  const safe=name.trim().replace(/[\\/:*?"<>|]/g,'_').replace(/\.json(?:\.gz)?$/i,'')||'DocBench';
+  D.download(D.encodeJSON(D.envelope(publishedWorkspace(),kind),gzip),safe+'.json'+(gzip?'.gz':''));
+  notify(kind==='DocumentData'?'提出用の入力データを保存しました':'JSONを保存しました');
+ }catch(error){report(error);}
+}
+function quickSave(){
+ if(!userMode&&definitionDrafts.pending().length){openFiles('Workspace','save');return;}
+ const current=publishedWorkspace();
+ saveFile(userMode?'DocumentData':'Workspace',(current.caseName||current.definition.title)+(userMode?'_提出用':'_全体'));
+}
 function dirty(){const head=ws.history.find(n=>n.id===ws.branches[ws.currentBranch]);return !D.equal(head?.state,D.state(ws));}
 function showHistory(){usePublishedWorkspace();publishedModal=true;const head=ws.branches[ws.currentBranch],nodes=[...ws.history].reverse();openModal('履歴・派生','<div class="dialog-grid"><section><h3>現在の状態を記録</h3><p class="muted">'+e(ws.currentBranch)+' '+(dirty()?'· 未記録の編集があります':'· 記録済み')+'</p><label>変更内容<input id="snapshot-message" placeholder="例：提出版 / 予算説明追記"></label><button id="snapshot-create" class="primary">スナップショットを記録</button><hr style="border:0;border-top:1px solid var(--line);margin:22px 0"><h3>派生と統合</h3><label>派生先<select id="branch-select">'+options(Object.keys(ws.branches),ws.currentBranch)+'</select></label><div class="button-row"><button id="branch-switch">切り替え</button><button id="branch-merge">現在の版へマージ</button></div><label style="margin-top:15px">新しい派生名<input id="new-branch" placeholder="例：室長修正版"></label><button id="branch-create">この状態から派生</button><details><summary>他の人の修正版を取り込む</summary><p class="muted">同じ全体ファイルから派生したWorkspaceを選びます。共通の履歴IDで関連付けます。</p><input id="branch-import" type="file" accept=".json,.gz"></details><details open><summary>差分表示</summary><label>比較元<select id="diff-from">'+options(nodes.map(n=>({value:n.id,label:n.message+' · '+n.author})),head)+'</select></label><label>比較先<select id="diff-to">'+options([{value:'working',label:'現在の編集中の状態'},...nodes.map(n=>({value:n.id,label:n.message+' · '+n.author}))],'working')+'</select></label><button id="diff-show">差分を表示</button></details></section><section><h3>状態の履歴 <span class="badge">'+nodes.length+'</span></h3>'+nodes.map(n=>'<article class="history-node"><h3>'+e(n.message)+' '+(n.id===head?'<span class="badge">現在の親状態</span>':'')+'</h3><div class="history-meta">'+e(n.author)+' · '+new Date(n.createdAt).toLocaleString('ja-JP')+'<br>親：'+e(n.parents.map(p=>ws.history.find(x=>x.id===p)?.message||p).join(' ＋ ')||'なし')+'<br>'+e(n.id)+'</div>'+Object.entries(ws.branches).filter(([,id])=>id===n.id).map(([name])=>'<span class="badge">⑂ '+e(name)+'</span>').join(' ')+(n.comments||[]).map(c=>'<div class="comment">'+e(c.author)+'：'+e(c.text)+'</div>').join('')+'<div class="history-tools"><input data-comment-input="'+n.id+'" aria-label="コメント" placeholder="指摘・対応内容"><button data-comment="'+n.id+'" class="small">コメント</button><button data-restore="'+n.id+'" class="small">復元</button></div></article>').join('')+'</section></div>');
  $('#snapshot-create').onclick=async()=>{const message=$('#snapshot-message').value,controls=$$('#modal-body input,#modal-body select,#modal-body button');controls.forEach(el=>el.disabled=true);$('#snapshot-create').textContent='記録中…';try{await writeStore('backup',ws);mutate(()=>D.snapshot(ws,message));showHistory();}catch(err){report(err);}finally{controls.forEach(el=>el.disabled=false);}};
@@ -944,6 +1167,75 @@ function showMerge(){const m=mergeSession,r=mergedResult();openModal('マージ�
  $('#merged-edit').onclick=()=>{if(r.conflicts.length){notify('先に項目単位の競合を解決してください');return;}try{const edited=JSON.parse($('#merged-json').value);D.assertImport({kind:'Workspace',formatVersion:1,definition:edited.definition,render:edited.render,data:edited.data,history:ws.history,branches:ws.branches,currentBranch:ws.currentBranch});const check=[...D.validateDefinition(edited.definition,edited.render).errors,...D.validateData(edited.definition,edited.data.values)];if(check.length){notify(check.slice(0,3).map(x=>x.path+': '+x.message).join(' / '));return;}m.editedState=edited;showMerge();}catch(err){report(err);}};
  $('#merge-finish').onclick=async()=>{const final=mergedResult();if(final.conflicts.length||final.validation.length)return;$('#merge-finish').disabled=true;$('#merge-finish').textContent='保存中…';try{await writeStore('backup',ws);mutate(()=>{Object.assign(ws,D.clone(final.value));D.snapshot(ws,'マージ：'+m.branch,[m.leftId,m.rightId]);selected=null;errors=[];});mergeSession=null;$('#modal').close();notify('マージしました');}catch(err){report(err);}};
 }
+// Home is outside the editor. Returning to the open document never reconstructs it.
+function focusDocument(){
+ if(view!=='render')return;
+ requestAnimationFrame(()=>{if(view==='render'&&$('#start').hidden&&!$('dialog[open]'))canvasController?.activeEditor?.()?.view.focus();});
+}
+const start=$('#start'),feedback=$('#start-feedback');
+async function startAction(job){
+ if(start.inert)return;
+ start.inert=true;feedback.textContent='';
+ try{await job();}catch(error){feedback.textContent=error.message;}
+ finally{start.inert=false;}
+}
+function returnFromStart(){
+ if(!hasDocument)return;
+ start.hidden=true;
+ $('#home-open').focus();focusDocument();
+}
+let homeGeneration=0;
+async function showStart(){
+ const generation=++homeGeneration;
+ const recent=$('#start-recent');
+ start.hidden=false;feedback.textContent='';
+ $('#home-return').hidden=!hasDocument;
+ recent.replaceChildren();
+ function entry(name,note,run){
+  const button=document.createElement('button'),title=document.createElement('strong'),date=document.createElement('small');
+  title.textContent=name;date.textContent=note;button.append(title,date);button.onclick=run;recent.append(button);
+ }
+ if(hasDocument)entry(ws.caseName||ws.definition.title,'作業中',returnFromStart);
+ try{
+  const cases=(await archivedCases()).filter(c=>c.id!==ws.id).sort((a,b)=>b.savedAt.localeCompare(a.savedAt));
+  if(generation!==homeGeneration||start.hidden)return;
+  for(const c of cases)entry(c.name,new Date(c.savedAt).toLocaleString('ja-JP'),()=>startAction(async()=>{
+   const next=await readStore('case:'+c.id);
+   await switchCase(next,next.caseName?'form':'render');
+  }));
+  if(!recent.childElementCount)recent.textContent='このブラウザで開いた書類がここに表示されます。';
+ }catch(error){feedback.textContent='保存した案件の一覧を取得できません。'+error.message;}
+}
+$('#home-open').onclick=showStart;
+$('#home-return').onclick=returnFromStart;
+$('#start-word').onclick=()=>openWordImport({standalone:true});
+$('#start-json').onclick=()=>$('#start-upload').click();
+$('#start-upload').onchange=event=>{
+ const file=event.target.files[0];event.target.value='';
+ if(file)startAction(async()=>{
+  const value=await D.decodeJSON(file);
+  if(value.kind==='FormTemplate'){openCaseStart(value);return;}
+  if(value.kind!=='Workspace')throw Error('配布された様式か全体ファイルを選んでください。入力データは対象の書類を開き、「ファイル」から読み込みます。');
+  validateIncoming(value);
+  openModal('案件を開く','<p>'+e(value.caseName||value.definition.title)+'（書類 '+value.render.documents.length+' 件）</p><p class="muted">同じ案件を開いている場合は、現在の内容をバックアップに残します。</p><button id="start-confirm" class="primary">開く</button>');
+  $('#start-confirm').onclick=async event=>{
+   const b=event.currentTarget;b.disabled=true;
+   try{await switchCase(value,value.caseName?'form':'render');}catch(error){b.disabled=false;report(error);}
+  };
+ });
+};
+for(const button of $$('[data-new]'))button.onclick=()=>startAction(async()=>{
+ const kind=button.dataset.new;
+ if(kind==='sample')return switchCase(D.sample());
+ const name={docx:'無題の文書',xlsx:'無題の表',pptx:'無題のスライド',definition:'無題のフォーム'}[kind];
+ await switchCase(D.createWorkspace(name,ws.actor,kind==='definition'?'docx':kind),kind==='definition'?'definition':'render');
+});
+document.addEventListener('keydown',event=>{
+ if(start.hidden||$('dialog[open]')||event.isComposing)return;
+ if(event.key==='Escape')returnFromStart();
+ if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='o'){event.preventDefault();$('#start-json').click();}
+});
+
 function showRecovery(error) {
  workspaceReady=false;
  clearTimeout(saveTimer);
@@ -999,16 +1291,20 @@ async function init(){
  }
  try {
   const saved=await readStore('current');
-  ws=saved||D.sample();
+  ws=saved||D.createWorkspace('無題の文書');
   userMode=location.hash.toLowerCase()!=='#editor';view=userMode?'form':'definition';selected=ws.definition.fields[0]?.id;
-  render();
+  hasDocument=!!saved||!userMode;
+  if(hasDocument){
+   try{if(saved&&!userMode&&sessionStorage.getItem('docbench:editDocument')===ws.id)view=editorView='render';}catch{}
+   render();
+  }else showStart();
   workspaceReady=true;
   if(saved)$('#save-status').textContent='このブラウザに保存済み';
-  else await autoSave();
+  else $('#save-status').textContent='新規書類';
   rootAPI();
  }catch(err){showRecovery(err);}
 }
-function rootAPI(){window.DocBenchApp={getWorkspace:()=>D.clone(ws),getPublishedWorkspace:()=>D.clone(publishedWorkspace()),getPreviewValues:()=>D.clone(formValues()),applyDefinitionDraft,definitionDraftStatus:()=>definitionDrafts.status(),setWorkspace:value=>{value=D.assertImport(D.clone(value));validateIncoming(value);usePublishedWorkspace();definitionDrafts.reset(value.definition.id);definitionPreviewValues.clear();typeRulePreviewValues.clear();typeRuleScope=null;relatedNavigation.length=0;continuity.resetDrafts();mutate(()=>{ws=D.clone(value);selected=null;errors=[];});},save:autoSave,showHistory,openFiles};}
-window.addEventListener('pagehide',()=>{if(!workspaceReady)return;if(draftScreen)definitionDrafts.capture(ws);clearTimeout(saveTimer);if(unsavedChanges)autoSave();});
+function rootAPI(){window.DocBenchApp={getWorkspace:()=>D.clone(ws),getPublishedWorkspace:()=>D.clone(publishedWorkspace()),getPreviewValues:()=>D.clone(formValues()),applyDefinitionDraft,definitionDraftStatus:()=>definitionDrafts.status(),setWorkspace:value=>{value=D.assertImport(D.clone(value));validateIncoming(value);hasDocument=true;$('#start').hidden=true;usePublishedWorkspace();definitionDrafts.reset(value.definition.id);definitionPreviewValues.clear();typeRulePreviewValues.clear();typeRuleScope=null;relatedNavigation.length=0;continuity.resetDrafts();mutate(()=>{ws=D.clone(value);selected=null;errors=[];});},save:autoSave,showHistory,openFiles};}
+window.addEventListener('pagehide',()=>{if(!workspaceReady||!hasDocument)return;continuity.commitInput();if(draftScreen)definitionDrafts.capture(ws);clearTimeout(saveTimer);if(unsavedChanges)autoSave();});
 init().catch(report);
 })();
