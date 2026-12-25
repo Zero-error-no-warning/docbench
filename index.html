@@ -15,7 +15,7 @@
     <button id="undo" title="元に戻す（Ctrl+Z）"></button>
     <button id="redo" title="やり直す（Ctrl+Y / Ctrl+Shift+Z）"></button>
     <button id="history-open" data-icon="history" aria-label="履歴・派生" title="履歴・派生"><span>履歴</span></button>
-    <button id="quick-save" data-icon="save" aria-keyshortcuts="Control+s Meta+s"></button>
+    <button id="quick-save" data-icon="save" aria-keyshortcuts="Control+s Meta+s"><span></span><span>を保存</span></button>
     <button id="files-open" data-icon="folder" aria-haspopup="dialog" aria-label="ファイル（保存・読込）" title="ファイルを開く・名前を付けて保存（Ctrl+O）"><span>ファイル</span></button>
     <button id="mode-switch" title="編集者画面へ" data-icon="switch"><span class="sidebar-label"></span></button>
   </div>
@@ -55,11 +55,10 @@
   <div class="start-body">
     <h1 id="start-title">新規作成</h1>
     <div class="start-templates">
-      <button data-new="docx"><span class="mini-page letter"><b></b><i></i><i></i><i></i><i></i></span><strong>白紙の文書</strong><small>Word</small></button>
-      <button data-new="xlsx"><span class="mini-page cells"></span><strong>空の表</strong><small>Excel</small></button>
-      <button data-new="pptx"><span class="mini-page slide"><b></b><i></i></span><strong>空のスライド</strong><small>PowerPoint</small></button>
-      <button data-new="definition"><span class="mini-page fields"><b></b><i></i><i></i><i></i></span><strong>入力フォーム</strong><small>項目から作成</small></button>
-      <button data-new="sample"><span class="mini-page example"><b></b><i></i><i></i></span><strong>事業実施報告書</strong><small>入力例を試す</small></button>
+      <button data-new="docx"><span aria-hidden="true" class="mini-page letter"><b></b><i></i><i></i><i></i><i></i></span><strong>白紙の文書</strong><small>Word</small></button>
+      <button data-new="xlsx"><span aria-hidden="true" class="mini-page cells"></span><strong>空の表</strong><small>Excel</small></button>
+      <button data-new="pptx"><span aria-hidden="true" class="mini-page slide"><b></b><i></i></span><strong>空のスライド</strong><small>PowerPoint</small></button>
+      <button data-new="definition"><span aria-hidden="true" class="mini-page fields"><b></b><i></i><i></i><i></i></span><strong>入力フォーム</strong><small>項目から作成</small></button>
     </div>
     <div class="start-columns">
       <section><h2>開く</h2>
@@ -68,8 +67,18 @@
           <button id="start-json" data-icon="folder"><span>様式・案件を開く<small>配布された様式、全体ファイル（.json / .gz）</small></span></button>
           <input id="start-upload" type="file" accept=".json,.gz,application/json,application/gzip" hidden>
         </div>
+        <div class="start-open start-example">
+          <h2>記入例</h2>
+          <button data-new="sample" data-icon="preview"><span>事業実施報告書<small>入力済みの例で操作を試す</small></span></button>
+        </div>
       </section>
-      <section><h2>最近使った書類</h2><div id="start-recent"></div></section>
+      <section class="recent-documents">
+        <div class="recent-heading"><h2>最近使った書類</h2>
+          <label class="recent-search" data-icon="search" hidden><input type="search" aria-label="最近使った書類を検索" placeholder="書類名・形式で検索"></label>
+        </div>
+        <div id="start-recent"></div>
+        <p class="recent-result" role="status"></p>
+      </section>
     </div>
     <p id="start-feedback" role="alert"></p>
   </div>

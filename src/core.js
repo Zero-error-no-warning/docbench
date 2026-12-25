@@ -443,13 +443,13 @@ function validateData(def,values){const errors=[],globalIds=new Set(),input=inpu
  const empty=f.type==='Union'&&v&&typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length||v===null||v===undefined||v===''||Array.isArray(v)&&v.length===0||f.type==='RichText'&&typeof v==='string'&&!v.replace(/<[^>]*>/g,'').replace(/&nbsp;/g,' ').trim();
  if(required&&empty){err(p,'必須項目です');continue;}if(empty&&!(Array.isArray(v)&&collectionVariantField(f)))continue;
  if(['String','Text','RichText','Enum','Date','DateTime'].includes(f.type)&&typeof v!=='string'){err(p,'文字列で入力してください');continue;}
- if(['String','Text','RichText'].includes(f.type)){const count=Array.from(v.replace(/<[^>]*>/g,'')).length;if(f.minLength!==undefined&&count<f.minLength)err(p,'文字数が不足しています');if(f.maxLength!==undefined&&count>f.maxLength)err(p,'文字数が上限を超えています');}
+ if(['String','Text','RichText'].includes(f.type)){const count=Array.from(v.replace(/<[^>]*>/g,'')).length;if(f.minLength!==undefined&&count<f.minLength)err(p,f.minLength+'文字以上で入力してください');if(f.maxLength!==undefined&&count>f.maxLength)err(p,f.maxLength+'文字以内で入力してください');}
  if(numberTypes.includes(f.type)){const message=numberInputError(f,v);if(message)err(p,message);}
  if(f.type==='Boolean'&&typeof v!=='boolean')err(p,'真偽値で入力してください');
- if(['Date','DateTime'].includes(f.type)){const pattern=f.type==='Date'?/^\d{4}-\d{2}-\d{2}$/:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;if(!pattern.test(v)||!Number.isFinite(Date.parse(v))||f.type==='Date'&&new Date(v).toISOString().slice(0,10)!==v)err(p,'無効な日付です');if(f.minDate&&v<f.minDate)err(p,'日付が下限より前です');if(f.maxDate&&v>f.maxDate)err(p,'日付が上限より後です');}
+ if(['Date','DateTime'].includes(f.type)){const pattern=f.type==='Date'?/^\d{4}-\d{2}-\d{2}$/:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;if(!pattern.test(v)||!Number.isFinite(Date.parse(v))||f.type==='Date'&&new Date(v).toISOString().slice(0,10)!==v)err(p,'無効な日付です');if(f.minDate&&v<f.minDate)err(p,f.minDate+'以降の日付を入力してください');if(f.maxDate&&v>f.maxDate)err(p,f.maxDate+'以前の日付を入力してください');}
  if(f.type==='Enum'&&!f.options?.includes(v))err(p,'選択肢にない値です');
  if(f.type==='TreeEnum'){const message=root.DocBench.treeValueError?.(f,v);if(message)err(p,message);}
- if(f.type==='MultiEnum'){if(!Array.isArray(v)||v.some(x=>!f.options?.includes(x))||new Set(v).size!==v.length)err(p,'複数選択の値が不正です');else{if(f.minSelections!==undefined&&v.length<f.minSelections)err(p,'選択数が不足しています');if(f.maxSelections!==undefined&&v.length>f.maxSelections)err(p,'選択数が上限を超えています');}}
+ if(f.type==='MultiEnum'){if(!Array.isArray(v)||v.some(x=>!f.options?.includes(x))||new Set(v).size!==v.length)err(p,'複数選択の値が不正です');else{if(f.minSelections!==undefined&&v.length<f.minSelections)err(p,f.minSelections+'個以上選んでください');if(f.maxSelections!==undefined&&v.length>f.maxSelections)err(p,f.maxSelections+'個以内で選んでください');}}
  if(['File','Image'].includes(f.type)){if(!v||typeof v.name!=='string'||typeof v.content!=='string'||!/^data:[^,]*;base64,/.test(v.content))err(p,'添付情報が不正です');if(f.type==='Image'&&!/^data:image\/(png|jpeg|gif|webp);base64,/.test(v.content||''))err(p,'画像はPNG/JPEG/GIF/WebPを使用してください');}
  if(f.type==='Object')check(f.fields,v,p,dp);
  if(f.type==='Union'){

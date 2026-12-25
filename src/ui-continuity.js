@@ -13,7 +13,9 @@ function createInteractionContinuity(host){
  }
  function selector(el){
   if(el===host)return ':scope';if(!el||!host.contains(el))return null;
-  if(el.id)return '#'+CSS.escape(el.id);if(el.dataset.continuityKey)return '[data-continuity-key="'+CSS.escape(el.dataset.continuityKey)+'"]';
+  // Label bindings are local to a render. Restore by row identity and data path.
+  if(el.id&&!el.hasAttribute('data-input'))return '#'+CSS.escape(el.id);
+  if(el.dataset.continuityKey)return '[data-continuity-key="'+CSS.escape(el.dataset.continuityKey)+'"]';
   const keys=['input','prop','property','block','typeProp','typeLabel','typeNumber','treeLevel','choice','row','variant','path','index','ruleSelect','designKey','designScope','tablePath','collectionPath','typeScroll','definitionScroll'];
   const attrs=keys.filter(k=>el.dataset[k]!==undefined).map(k=>'[data-'+k.replace(/[A-Z]/g,c=>'-'+c.toLowerCase())+'="'+CSS.escape(el.dataset[k])+'"]');
   const own=el.tagName.toLowerCase()+attrs.join('');if(attrs.length&&host.querySelectorAll(own).length===1)return own;
@@ -48,7 +50,7 @@ function createInteractionContinuity(host){
  function soon(){if(timer!==null)clearTimeout(timer);timer=setTimeout(flush,0);}
  document.addEventListener('pointerdown',event=>{pointer=true;nativePicker=event.target.matches('select,input[type=color],input[type=date],input[type=datetime-local],input[type=file]')?event.target:null;},true);for(const name of ['pointerup','pointercancel'])document.addEventListener(name,()=>{pointer=false;soon();},true);
  window.addEventListener('blur',()=>{pointer=false;tabbing=false;editingKeys.clear();soon();});
- document.addEventListener('keydown',event=>{if(event.key!=='Tab'&&event.composedPath().some(el=>el instanceof Element&&el.matches('input,textarea,select,[contenteditable=true]')))editingKeys.add(event.code||event.key);if(event.key==='Tab'){pointer=false;nativePicker=null;tabbing=true;setTimeout(()=>{tabbing=false;soon();},0);}},true);
+ document.addEventListener('keydown',event=>{if(host.contains(event.target)&&event.key!=='Tab'&&event.composedPath().some(el=>el instanceof Element&&el.matches('input,textarea,select,[contenteditable=true]')))editingKeys.add(event.code||event.key);if(event.key==='Tab'){pointer=false;nativePicker=null;tabbing=true;setTimeout(()=>{tabbing=false;soon();},0);}},true);
  document.addEventListener('keyup',event=>{if(event.key==='Tab'){tabbing=false;flush();}if(editingKeys.delete(event.code||event.key))soon();if(['Escape','Enter'].includes(event.key)){nativePicker=null;pointer=false;soon();}},true);
  document.addEventListener('compositionstart',()=>{composing=true;},true);document.addEventListener('compositionend',()=>{composing=false;soon();},true);
  document.addEventListener('close',soon,true);document.addEventListener('cancel',()=>{nativePicker=null;pointer=false;soon();},true);

@@ -47,8 +47,8 @@ body.workflow-screen .form-field .required{font-size:12px}
 @media(max-width:850px){
  .workflow-stage-bar{padding-inline:12px}
  .workflow-stage-bar strong{font-size:14px}
- body.workflow-screen #app>.builder,body.workflow-screen #app>.form-grid,body.workflow-screen #app>.workflow-rule-workbench{display:flex;flex-direction:column;overflow:visible;height:auto;min-height:calc(100dvh - 84px);flex:none}
- body.workflow-screen #app>.builder>.flow-source,body.workflow-screen #app>.builder>.flow-settings{height:auto;min-height:calc(100dvh - 170px)!important;order:0}
+ body.workflow-screen #app>.builder,body.workflow-screen #app>.form-grid,body.workflow-screen #app>.workflow-rule-workbench{display:flex;flex-direction:column;overflow:visible;height:auto;min-height:calc(100dvh - var(--header-height) - 40px);flex:none}
+ body.workflow-screen #app>.builder>.flow-source,body.workflow-screen #app>.builder>.flow-settings{height:auto;min-height:calc(100dvh - var(--header-height) - 40px - 88px)!important;order:0}
  body.workflow-screen #app>.builder>.form-preview{height:600px;flex:none;order:2}
  .definition-draft-actions{order:1;flex:none}
  body.workflow-screen #app>.workflow-rule-workbench>.rule-stage{height:520px;flex:none;order:0}

@@ -47,7 +47,7 @@ function mountInputReview(host,bar,cfg){
   <button id="export-document" class="primary">出力</button>`;
  bar.querySelector('#validate').onclick=cfg.validate;
  bar.querySelector('#export-document').onclick=cfg.export;
- bar.querySelector('#next-issue').onclick=cfg.showIssues;
+ bar.querySelector('#next-issue').onclick=()=>cfg.showIssues(true);
  const buttons=[...bar.querySelectorAll('[data-show]')];
  function select(){
   const mode=small.matches?mobilePane:panes;
@@ -63,16 +63,75 @@ function mountInputReview(host,bar,cfg){
  // This listener has the lifetime of the current form.
  small.addEventListener('change',select,{signal:cfg.signal});
  select();
- mountInputErrors(host);
+ cfg.showIssues();
 }
+// Summary links, highlights, accessible descriptions and tab counts share a single
+// path index. Never re-create the editing controls when validation changes.
 function mountInputErrors(host){
- const issues=host.querySelector('#input-issues'),route=host.querySelector('[data-form-tools]')?.formRoute;
+ const issues=host.querySelector('#input-issues'),tools=host.querySelector('[data-form-tools]');
+ const route=tools?.formRoute;
  if(!issues||!route)return;
+ for(const node of host.querySelectorAll('[data-review-invalid]')){
+  const id=node.dataset.reviewInvalid;
+  const keep=(node.getAttribute('aria-describedby')||'').split(' ').filter(x=>x&&x!==id);
+  if(keep.length)node.setAttribute('aria-describedby',keep.join(' '));
+  else node.removeAttribute('aria-describedby');
+  if(node.validity?.customError)node.setAttribute('aria-invalid','true');
+  else node.removeAttribute('aria-invalid');
+  delete node.dataset.reviewInvalid;
+ }
+ for(const note of host.querySelectorAll('[data-review-note]'))note.remove();
+ for(const hint of host.querySelectorAll('[data-review-suppressed]')){
+  hint.hidden=false;
+  delete hint.dataset.reviewSuppressed;
+ }
+ const messages=new Map(),counts=new Map();
  for(const item of issues.querySelectorAll('[data-issue-path]')){
   const path=item.dataset.issuePath.replace(/\[(\d+)\]/g,(_,n)=>'.'+(Number(n)-1));
   if(!route.has(path))continue;
-  const button=document.createElement('button');button.type='button';button.textContent=route.trail(path)+'：'+item.dataset.issueMessage;
-  button.onclick=()=>route.go(path);item.replaceChildren(button);
+  const message=item.dataset.issueMessage;
+  const button=document.createElement('button');
+  button.type='button';
+  button.textContent=route.trail(path)+'：'+message;
+  button.onclick=()=>route.go(path);
+  item.replaceChildren(button);
+  if(!messages.has(path))messages.set(path,new Set());
+  messages.get(path).add(message);
+  const tab=route.target(path).closest('[role=tabpanel]')?.getAttribute('aria-labelledby');
+  if(tab)counts.set(tab,(counts.get(tab)||0)+1);
+ }
+ for(const tab of tools.querySelectorAll('[role=tab]')){
+  const count=counts.get(tab.id);
+  if(count){
+   tab.dataset.issueCount=count;
+   tab.setAttribute('aria-description','要確認 '+count+'件');
+  }else{
+   delete tab.dataset.issueCount;
+   tab.removeAttribute('aria-description');
+  }
+ }
+ let n=0;
+ for(const [path,lines] of messages){
+  const target=route.target(path),controls=route.controls(path);
+  const note=document.createElement('div');
+  note.id='review-'+tools.dataset.navId+'-'+ ++n;
+  note.className='error-text';
+  note.dataset.reviewNote=path;
+  note.textContent=[...lines].join('　');
+  const block=target.closest('.decorated-input,.choice-list,.tree-input')||target.closest('label.check')||target;
+  const hint=block.querySelector('[data-number-error],.tree-selection + .error-text');
+  if(hint && (hint.dataset.numberError===path||block.matches('.tree-input'))){
+   hint.hidden=true;
+   hint.dataset.reviewSuppressed='';
+  }
+  if(block.matches('[data-form-path]'))block.append(note);
+  else if(block.matches('tr'))block.cells[0].append(note);
+  else block.after(note);
+  for(const node of controls.length?controls:[target]){
+   node.dataset.reviewInvalid=note.id;
+   node.setAttribute('aria-invalid','true');
+   node.setAttribute('aria-describedby',[node.getAttribute('aria-describedby'),note.id].filter(Boolean).join(' '));
+  }
  }
 }
 function ruleExplanation(ws){

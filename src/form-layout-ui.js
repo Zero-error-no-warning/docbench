@@ -134,7 +134,7 @@ function mountFormNavigation(host,def,context){
  if(tablist.dataset.signature!==signature){
   tablist.dataset.signature=signature;tablist.replaceChildren();
   if(tabbed)for(const [i,name] of tabNames.entries()){
-   const b=element('button',name);b.type='button';b.id='form-tab-'+tools.dataset.navId+'-'+i;b.dataset.tabName=name;b.setAttribute('role','tab');b.setAttribute('aria-controls',b.id+'-panel');tablist.append(b);
+   const b=element('button',name);b.type='button';b.id='form-tab-'+tools.dataset.navId+'-'+i;b.dataset.tabName=name;b.setAttribute('role','tab');b.setAttribute('aria-label',name);b.setAttribute('aria-controls',b.id+'-panel');tablist.append(b);
   }
  }
  tablist.onclick=ev=>{const b=ev.target.closest('[role=tab]');if(b)select(b.dataset.tabName);};
@@ -146,10 +146,32 @@ function mountFormNavigation(host,def,context){
  };
  select(tabNames.includes(activeTabs.get(context))?activeTabs.get(context):tabNames[0]);
  const schema=new Map(D.schemaEntries(def).map(x=>[x.path,x.field]));
- const paths=new Map();
+ const paths=new Map(),controls=new Map();
  for(const node of content.querySelectorAll('[data-form-path],[data-input],[data-calculated],[data-collection-path],[data-row-path]')){
   const path=node.dataset.input||node.dataset.calculated||node.dataset.formPath||node.dataset.collectionPath||node.dataset.rowPath;
+  if(node.hasAttribute('data-input')){
+   if(!controls.has(path))controls.set(path,[]);
+   controls.get(path).push(node);
+  }
   if(!paths.has(path)||node.hasAttribute('data-input')&&!paths.get(path).hasAttribute('data-input'))paths.set(path,node);
+ }
+ // Cascading tree selectors replace their children when a level changes.
+ for(const tree of content.querySelectorAll('[data-tree-control]'))paths.set(tree.dataset.treeControl,tree);
+ let fieldId=0;
+ for(const [path,items] of controls){
+  const first=items[0],field=first.closest('[data-form-path]');
+  if(field?.dataset.formPath!==path)continue;
+  const label=field.querySelector(':scope>label'),hint=field.querySelector(':scope>.description');
+  const id='field-'+tools.dataset.navId+'-'+ ++fieldId;
+  if(items.length===1&&first.matches('input:not([type=checkbox]),textarea,select')&&!first.closest('label')){
+   first.id=first.id||id;
+   if(label)label.htmlFor=first.id;
+  }
+  if(hint)hint.id=id+'-hint';
+  for(const item of items){
+   if(hint)item.setAttribute('aria-describedby',hint.id);
+   if(label?.querySelector('.required')&&!item.matches('[type=checkbox]'))item.setAttribute('aria-required','true');
+  }
  }
  function trail(path){
   const parts=path.split('.'),field=schema.get(parts[0]),loc=field?D.formLocation(field):{};
@@ -163,13 +185,21 @@ function mountFormNavigation(host,def,context){
  }
  function go(path){
   const node=paths.get(path);if(!node)return;
+  if(search.value){search.value='';find();}
   const panel=node.closest('[data-form-panel]');if(tabbed&&panel)select(panel.dataset.formPanel);
   for(let parent=node.parentElement;parent&&parent!==content;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
-  const focus=node.matches('input,select,textarea,button,[contenteditable=true]')?node:node.querySelector('[data-input]:not(:disabled),summary,[data-row=add]:not(:disabled)')||node;
+  const focus=node.matches('input,select,textarea,button,[contenteditable=true]')?node:node.querySelector('[data-input]:not(:disabled),.tree-search,summary,[data-row=add]:not(:disabled)')||node;
   if(!focus.matches('input,select,textarea,button,summary,[contenteditable=true]'))focus.tabIndex=-1;
   focus.focus({preventScroll:true});focus.scrollIntoView({block:'center',inline:'nearest'});
  }
- tools.formRoute={has:path=>paths.has(path),trail,go};
+ tools.formRoute={
+  has:path=>paths.has(path),trail,go,
+  target:path=>paths.get(path),
+  controls:path=>{
+   const target=paths.get(path);
+   return target?.hasAttribute('data-tree-control')?[...target.querySelectorAll('[data-input],input[type=search]')]:controls.get(path)||[];
+  }
+ };
  let entries;
  function find(){
   const query=search.value.trim();results.hidden=!query;list.replaceChildren();if(!query)return;
